@@ -1,0 +1,33 @@
+# Compiled & Build Outputs
+backend/target/
+dist/
+build/
+*.jar
+*.war
+
+.idea
+
+# Dependencies
+node_modules/
+
+# Environment & Local Secrets
+.env
+.env.local
+.env.*.local
+**/application-local.properties
+**/application-local.yml
+
+# Logs & Cache
+logs/
+*.log
+.vite/
+
+# IDE & OS Files
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+.DS_Store
+Thumbs.db
