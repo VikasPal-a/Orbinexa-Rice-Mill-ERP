@@ -25,6 +25,14 @@ CREATE TABLE units (
     active BOOLEAN NOT NULL DEFAULT TRUE
 );
 
+CREATE TABLE categories (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    code VARCHAR(30) NOT NULL UNIQUE,
+    name VARCHAR(100) NOT NULL,
+    description VARCHAR(255),
+    active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
 CREATE TABLE warehouses (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     code VARCHAR(20) NOT NULL UNIQUE,
@@ -67,6 +75,18 @@ CREATE TABLE parties (
 CREATE TABLE doc_sequences (
     prefix VARCHAR(20) PRIMARY KEY,
     current_val BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE document_counters (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    doc_type VARCHAR(20) NOT NULL,
+    financial_year VARCHAR(10) NOT NULL,
+    branch_code VARCHAR(20) NOT NULL,
+    last_number BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT uk_doc_fy_branch UNIQUE KEY (doc_type, financial_year, branch_code),
+    INDEX idx_counter_lookup (doc_type, financial_year, branch_code)
 );
 
 CREATE TABLE purchase_requisitions (
@@ -299,7 +319,14 @@ INSERT INTO users (username, password, role_id, active) VALUES
 ('sales', '$2a$10$8K1p/a0dL1LXMIgoEDFrwOfMQ1.gX16kG.uR.3F/xG/d5yC/Q0yC2', 4, TRUE),
 ('accounts', '$2a$10$8K1p/a0dL1LXMIgoEDFrwOfMQ1.gX16kG.uR.3F/xG/d5yC/Q0yC2', 5, TRUE);
 
-INSERT INTO units (code, name) VALUES ('KG', 'Kg'), ('QTL', 'Quintal'), ('TON', 'Ton'), ('BAG', 'Bag');
+INSERT INTO units (code, name) VALUES ('KG', 'Kg'), ('QTL', 'Quintal'), ('TON', 'Ton'), ('BAG', 'Bag'), ('PCS', 'Pieces');
+
+INSERT INTO categories (code, name, description) VALUES
+('RAW_MAT', 'Raw Material (Paddy)', 'Paddy varieties sourced from farmers and mandis'),
+('FIN_GOODS', 'Finished Goods (Rice)', 'Processed, sorted, and packed rice products'),
+('BY_PROD', 'By-Products', 'Milling by-products such as Rice Bran, Husk, and Broken Rice'),
+('PACK_MAT', 'Packing Material', 'Gunny bags, HDPE woven sacks, pouches, and packaging supplies'),
+('SPARES', 'Consumables & Spares', 'Milling machinery spares, rubber rolls, and maintenance items');
 INSERT INTO warehouses (code, name, city, incharge) VALUES ('WH1', 'Main Warehouse', 'Moradabad', 'Store Manager');
 
 INSERT INTO materials (code, name, category, unit_name, standard_rate) VALUES

@@ -12,6 +12,8 @@ public class ErpDtos {
     @Data public static class OrderCreateRequest { @NotNull private Long partyId; @NotEmpty private List<OrderLineRequest> lines; }
     @Data public static class RequisitionRequest { @NotNull private Long materialId; @NotNull @DecimalMin("0.001") private BigDecimal quantity; private String note; }
     @Data public static class ConvertReqRequest { @NotNull private Long supplierId; @NotNull @DecimalMin("0.01") private BigDecimal rate; }
+    @Data public static class GrnLineUpdateRequest { @NotNull private Long materialId; @NotNull @DecimalMin("0.001") private BigDecimal quantity; @NotNull @DecimalMin("0.01") private BigDecimal rate; }
+    @Data public static class GrnUpdateRequest { @NotEmpty private List<GrnLineUpdateRequest> lines; }
     @Data public static class ReturnRequest { @NotNull private Long invoiceId; @NotNull @DecimalMin("0.001") private BigDecimal quantity; }
     @Data public static class StockAdjustRequest { @NotNull private Long materialId; @NotNull private BigDecimal quantityDelta; @NotBlank private String reason; }
     @Data public static class ProductionRequest { @NotNull @DecimalMin("0.001") private BigDecimal paddyQty; @DecimalMin("0") private BigDecimal riceQty = BigDecimal.ZERO; @DecimalMin("0") private BigDecimal branQty = BigDecimal.ZERO; @DecimalMin("0") private BigDecimal huskQty = BigDecimal.ZERO; }

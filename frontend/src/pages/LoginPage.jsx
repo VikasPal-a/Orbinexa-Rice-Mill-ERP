@@ -24,9 +24,7 @@ export const LoginPage = () => {
             onSubmit={async (values) => { setError(''); try { await login(values); navigate('/'); } catch (e) { setError(e.message); } }}
             submitLabel="Sign In"
           />
-          <Typography variant="caption" color="text.secondary" display="block" mt={3}>
-            Demo Credentials: admin / admin123 · purchase / pass123 · sales / pass123 · accounts / pass123 · store / pass123
-          </Typography>
+
         </CardContent>
       </Card>
     </Box>

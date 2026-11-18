@@ -10,6 +10,6 @@ public class Material {
  private String category;
  @Column(name = "unit_name") private String unitName;
  @Column(name = "hsn_code") private String hsnCode;
- @Column(name = "standard_rate") private BigDecimal standardRate;
- private Boolean active = true;
+ @Builder.Default @Column(name = "standard_rate") private BigDecimal standardRate = BigDecimal.ZERO;
+ @Builder.Default private Boolean active = true;
 }

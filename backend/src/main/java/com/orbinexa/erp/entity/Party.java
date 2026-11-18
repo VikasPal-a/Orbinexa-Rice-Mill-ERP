@@ -18,6 +18,6 @@ public class Party {
  @Column(name = "pan_number") private String panNumber;
  @Column(name = "payment_terms") private String paymentTerms;
  @Column(name = "credit_limit") private BigDecimal creditLimit;
- private Boolean active = true;
+ @Builder.Default private Boolean active = true;
  public enum PartyType { SUPPLIER, CUSTOMER }
 }

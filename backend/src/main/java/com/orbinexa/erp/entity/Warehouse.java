@@ -8,5 +8,5 @@ public class Warehouse {
  @Column(nullable = false) private String name;
  private String city;
  private String incharge;
- private Boolean active = true;
+ @Builder.Default private Boolean active = true;
 }
