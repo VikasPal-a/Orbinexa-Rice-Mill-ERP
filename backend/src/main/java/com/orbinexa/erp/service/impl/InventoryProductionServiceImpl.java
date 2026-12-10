@@ -1,65 +1,35 @@
 package com.orbinexa.erp.service.impl;
+
 import com.orbinexa.erp.dto.ErpDtos.*;
-import com.orbinexa.erp.entity.*;
-import com.orbinexa.erp.exceptions.*;
-import com.orbinexa.erp.repository.*;
-import com.orbinexa.erp.service.*;
-import com.orbinexa.erp.util.SequenceGeneratorUtil;
+import com.orbinexa.erp.entity.ProductionOrder;
+import com.orbinexa.erp.entity.StockLedger;
+import com.orbinexa.erp.service.InventoryProductionService;
+import com.orbinexa.erp.service.ProductionOrderService;
+import com.orbinexa.erp.service.StockLedgerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import java.math.BigDecimal;
-import java.time.*;
-import java.util.*;
 
-@Service @RequiredArgsConstructor
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Facade delegating to SRP/ISP-segregated StockLedgerService and ProductionOrderService
+ * (maintaining backwards compatibility).
+ */
+@Service
+@RequiredArgsConstructor
 public class InventoryProductionServiceImpl implements InventoryProductionService {
-    private final MaterialRepository materialRepo; private final StockLedgerRepository stockRepo;
-    private final ProductionOrderRepository prodRepo; private final SequenceGeneratorUtil seqUtil; private final AuditService auditService;
 
-    @Override public List<Map<String, Object>> getCurrentStockSummary() {
-        return materialRepo.findAll().stream().map(m -> {
-            Map<String, Object> map = new HashMap<>();
-            map.put("materialId", m.getId()); map.put("code", m.getCode()); map.put("name", m.getName());
-            map.put("unit", m.getUnitName()); map.put("balance", stockRepo.getBalanceByMaterialId(m.getId()));
-            return map;
-        }).toList();
-    }
-    @Override public List<StockLedger> getRecentStockLedger() { return stockRepo.findTop30ByOrderByIdDesc(); }
+    private final StockLedgerService stockLedgerService;
+    private final ProductionOrderService productionOrderService;
 
-    @Override @Transactional public void adjustStock(StockAdjustRequest req) {
-        Material mat = materialRepo.findById(req.getMaterialId()).orElseThrow();
-        BigDecimal current = stockRepo.getBalanceByMaterialId(mat.getId());
-        if (current.add(req.getQuantityDelta()).compareTo(BigDecimal.ZERO) < 0) throw new BusinessRuleException("Stock cannot go below zero");
-        stockRepo.save(StockLedger.builder().material(mat).quantityDelta(req.getQuantityDelta()).referenceNo(seqUtil.nextNumber("ADJ")).createdAt(LocalDateTime.now()).build());
-    }
+    @Override public List<Map<String, Object>> getCurrentStockSummary() { return stockLedgerService.getCurrentStockSummary(); }
+    @Override public List<StockLedger> getRecentStockLedger() { return stockLedgerService.getRecentStockLedger(); }
+    @Override public PagedResponse<StockLedger> getStockLedgerPaged(int page, int size, String search, String transactionType, Long materialId) { return stockLedgerService.getStockLedgerPaged(page, size, search, transactionType, materialId); }
+    @Override public void adjustStock(StockAdjustRequest req) { stockLedgerService.adjustStock(req); }
 
-    @Override @Transactional public ProductionOrder createProductionOrder(ProductionRequest req) {
-        Material paddy = materialRepo.findByName("Paddy").orElseThrow();
-        Material rice = materialRepo.findByName("Rice").orElseThrow();
-        Material bran = materialRepo.findByName("Bran").orElseThrow();
-        Material husk = materialRepo.findByName("Husk").orElseThrow();
-        if (req.getRiceQty().add(req.getBranQty()).add(req.getHuskQty()).compareTo(req.getPaddyQty()) > 0) throw new BusinessRuleException("Output cannot exceed paddy");
-        if (stockRepo.getBalanceByMaterialId(paddy.getId()).compareTo(req.getPaddyQty()) < 0) throw new BusinessRuleException("Not enough paddy");
-
-        String prodNo = seqUtil.nextNumber("PRD");
-        stockRepo.save(StockLedger.builder().material(paddy).quantityDelta(req.getPaddyQty().negate()).referenceNo(prodNo).createdAt(LocalDateTime.now()).build());
-        if (req.getRiceQty().compareTo(BigDecimal.ZERO) > 0) stockRepo.save(StockLedger.builder().material(rice).quantityDelta(req.getRiceQty()).referenceNo(prodNo).createdAt(LocalDateTime.now()).build());
-        if (req.getBranQty().compareTo(BigDecimal.ZERO) > 0) stockRepo.save(StockLedger.builder().material(bran).quantityDelta(req.getBranQty()).referenceNo(prodNo).createdAt(LocalDateTime.now()).build());
-        if (req.getHuskQty().compareTo(BigDecimal.ZERO) > 0) stockRepo.save(StockLedger.builder().material(husk).quantityDelta(req.getHuskQty()).referenceNo(prodNo).createdAt(LocalDateTime.now()).build());
-
-        ProductionOrder saved = prodRepo.save(ProductionOrder.builder().prodNo(prodNo).prodDate(LocalDate.now()).paddyQty(req.getPaddyQty()).riceQty(req.getRiceQty()).branQty(req.getBranQty()).huskQty(req.getHuskQty()).status(ProductionOrder.Status.DONE).build());
-        auditService.log("Production " + prodNo);
-        return saved;
-    }
-
-    @Override @Transactional public void cancelProductionOrder(Long id) {
-        ProductionOrder prd = prodRepo.findById(id).orElseThrow();
-        if (prd.getStatus() != ProductionOrder.Status.DONE) throw new BusinessRuleException("Already cancelled");
-        for (StockLedger s : stockRepo.findByReferenceNo(prd.getProdNo())) {
-            stockRepo.save(StockLedger.builder().material(s.getMaterial()).quantityDelta(s.getQuantityDelta().negate()).referenceNo(prd.getProdNo() + "-REV").createdAt(LocalDateTime.now()).build());
-        }
-        prd.setStatus(ProductionOrder.Status.CANCELLED); prodRepo.save(prd);
-    }
-    @Override public List<ProductionOrder> getAllProductionOrders() { return prodRepo.findAll(); }
+    @Override public List<ProductionOrder> getAllProductionOrders() { return productionOrderService.getAllProductionOrders(); }
+    @Override public PagedResponse<ProductionOrder> getProductionOrdersPaged(int page, int size, String search, ProductionOrder.Status status) { return productionOrderService.getProductionOrdersPaged(page, size, search, status); }
+    @Override public ProductionOrder createProductionOrder(ProductionRequest req) { return productionOrderService.createProductionOrder(req); }
+    @Override public void cancelProductionOrder(Long id) { productionOrderService.cancelProductionOrder(id); }
 }

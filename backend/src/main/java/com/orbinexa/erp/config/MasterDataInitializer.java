@@ -1,8 +1,10 @@
 package com.orbinexa.erp.config;
 
 import com.orbinexa.erp.entity.Category;
+import com.orbinexa.erp.entity.ChartOfAccount;
 import com.orbinexa.erp.entity.Unit;
 import com.orbinexa.erp.repository.CategoryRepository;
+import com.orbinexa.erp.repository.ChartOfAccountRepository;
 import com.orbinexa.erp.repository.UnitRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,11 +20,20 @@ public class MasterDataInitializer implements CommandLineRunner {
 
     private final CategoryRepository categoryRepository;
     private final UnitRepository unitRepository;
+    private final ChartOfAccountRepository chartOfAccountRepository;
 
     @Override
     public void run(String... args) {
         seedCategories();
         seedUnits();
+        seedGstAccounts();
+    }
+
+    private void seedGstAccounts() {
+        if (!chartOfAccountRepository.existsById(2100)) {
+            chartOfAccountRepository.save(new ChartOfAccount(2100, "Output GST Payable", ChartOfAccount.AccountType.LIABILITY));
+            log.info("Seeded Output GST Payable account (2100) in Chart of Accounts.");
+        }
     }
 
     private void seedCategories() {

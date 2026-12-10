@@ -1,7 +1,7 @@
 package com.orbinexa.erp.controller;
 
-import com.orbinexa.erp.service.AuditService;
-import com.orbinexa.erp.service.DocumentSequenceService;
+import com.orbinexa.erp.service.WeighbridgeService;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -12,8 +12,6 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.Map;
 
 /**
@@ -25,8 +23,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class WeighbridgeController {
 
-    private final DocumentSequenceService sequenceService;
-    private final AuditService auditService;
+    private final WeighbridgeService weighbridgeService;
 
     @Data
     public static class GateEntryRequest {
@@ -53,23 +50,8 @@ public class WeighbridgeController {
      */
     @PostMapping("/gate-entry")
     @PreAuthorize("hasAuthority('PERM_GRN')")
-    public ResponseEntity<Map<String, Object>> createGateEntry(@RequestBody GateEntryRequest req) {
-        LocalDate today = LocalDate.now();
-
-        // Concurrency-safe sequence generation (Row-level lock in independent transaction)
-        String gatePassNo = sequenceService.generateNextNumber("GATE", req.getBranchCode(), today);
-
-        auditService.log("Created Gate Pass " + gatePassNo + " for truck " + req.getTruckNumber());
-
-        return ResponseEntity.ok(Map.of(
-            "gatePassNo", gatePassNo,
-            "truckNumber", req.getTruckNumber(),
-            "driverName", req.getDriverName(),
-            "grossWeightKg", req.getGrossWeightKg(),
-            "entryTime", LocalDateTime.now(),
-            "status", "TRUCK_IN_YARD",
-            "message", "Weighbridge gate pass generated successfully"
-        ));
+    public ResponseEntity<Map<String, Object>> createGateEntry(@Valid @RequestBody GateEntryRequest req) {
+        return ResponseEntity.ok(weighbridgeService.createGateEntry(req));
     }
 }
 

@@ -4,7 +4,12 @@ import jakarta.persistence.*;
 import lombok.*;
 
 @Entity
-@Table(name = "units")
+@Table(
+    name = "units",
+    indexes = {
+        @Index(name = "idx_unit_active_name", columnList = "active, name")
+    }
+)
 @Getter
 @Setter
 @NoArgsConstructor

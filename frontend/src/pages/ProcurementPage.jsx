@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import * as Yup from 'yup';
 import {
   Box,
@@ -6,11 +6,6 @@ import {
   Card,
   CardContent,
   Typography,
-  Table,
-  TableHead,
-  TableRow,
-  TableCell,
-  TableBody,
   Alert,
   Chip,
   Stack,
@@ -24,7 +19,8 @@ import {
   MenuItem,
   IconButton,
   Tooltip,
-  Divider
+  Divider,
+  ButtonGroup
 } from '@mui/material';
 import AssignmentIcon from '@mui/icons-material/Assignment';
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
@@ -36,28 +32,31 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import CancelIcon from '@mui/icons-material/Cancel';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
-import AddIcon from '@mui/icons-material/Add';
+import LocalShippingIcon from '@mui/icons-material/LocalShipping';
 import { DynamicFormikForm } from '../components/DynamicFormikForm';
+import { ErpDataGrid } from '../components/ErpDataGrid';
+import { useServerGrid } from '../hooks/useServerGrid';
 import { erpApi } from '../api/erpApi';
 import { useAuth } from '../context/AuthContext';
 
 export const ProcurementPage = () => {
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const isAdmin = user?.role === 'Admin' || hasPermission('ADM');
+
   const [tab, setTab] = useState('PO');
 
-  // Master lookup data
   const [suppliers, setSuppliers] = useState([]);
   const [materials, setMaterials] = useState([]);
 
-  // Procurement entities
-  const [requisitions, setRequisitions] = useState([]);
-  const [orders, setOrders] = useState([]);
-  const [grns, setGrns] = useState([]);
-  const [invoices, setInvoices] = useState([]);
-  const [returns, setReturns] = useState([]);
-
+  const [invoiceView, setInvoiceView] = useState('ACTIVE');
   const [msg, setMsg] = useState({ type: '', text: '' });
-  const [loading, setLoading] = useState(false);
+
+  // Server-side indexed grids for all 5 P2P modules
+  const prGrid = useServerGrid(erpApi.getRequisitionsPaged, { status: '' }, 10);
+  const poGrid = useServerGrid(erpApi.getPurchaseOrdersPaged, { status: '' }, 10);
+  const grnGrid = useServerGrid(erpApi.getGrnsPaged, { status: '' }, 10);
+  const invGrid = useServerGrid(erpApi.getPurchaseInvoicesPaged, { status: '', cancelledOnly: false }, 10);
+  const prtGrid = useServerGrid(erpApi.getPurchaseReturnsPaged, {}, 10);
 
   // Dialog States
   const [prEditOpen, setPrEditOpen] = useState(false);
@@ -69,65 +68,69 @@ export const ProcurementPage = () => {
   const [poEditOpen, setPoEditOpen] = useState(false);
   const [poEditData, setPoEditData] = useState({ id: null, poNo: '', partyId: '', materialId: '', quantity: '', rate: '' });
 
+  const [weighbridgeOpen, setWeighbridgeOpen] = useState(false);
+  const [weighbridgeData, setWeighbridgeData] = useState({
+    poId: null, poNo: '', supplierName: '', materialName: '', orderedQty: '', rate: '',
+    truckNumber: '', grossWeight: '', tareWeight: '', netWeight: '', bagCount: '', remarks: ''
+  });
+
   const [grnEditOpen, setGrnEditOpen] = useState(false);
-  const [grnEditData, setGrnEditData] = useState({ id: null, grnNo: '', lines: [] });
+  const [grnEditData, setGrnEditData] = useState({
+    id: null, grnNo: '', truckNumber: '', grossWeight: '', tareWeight: '', netWeight: '', bagCount: '', remarks: '', lines: []
+  });
+
+  const [returnDialogOpen, setReturnDialogOpen] = useState(false);
+  const [returnData, setReturnData] = useState({
+    isEdit: false, id: null, invoiceId: '', materialName: '', quantity: '', maxQuantity: 0, rate: 0, reason: ''
+  });
 
   const [deleteConfirm, setDeleteConfirm] = useState({ open: false, type: '', id: null, code: '', warning: '' });
 
   const loadAll = useCallback(async () => {
-    setLoading(true);
     try {
-      const [sups, mats, reqs, pos, gs, invs, rets] = await Promise.all([
+      const [sups, mats] = await Promise.all([
         erpApi.getParties('SUPPLIER').catch(() => []),
-        erpApi.getMaterials().catch(() => []),
-        erpApi.getRequisitions().catch(() => []),
-        erpApi.getPurchaseOrders().catch(() => []),
-        erpApi.getGrns().catch(() => []),
-        erpApi.getPurchaseInvoices().catch(() => []),
-        erpApi.getPurchaseReturns().catch(() => [])
+        erpApi.getMaterials().catch(() => [])
       ]);
       setSuppliers(sups || []);
       setMaterials(mats || []);
-      setRequisitions(reqs || []);
-      setOrders(pos || []);
-      setGrns(gs || []);
-      setInvoices(invs || []);
-      setReturns(rets || []);
     } catch (e) {
-      setMsg({ type: 'error', text: e.message || 'Failed to load procurement data' });
-    } finally {
-      setLoading(false);
+      setMsg({ type: 'error', text: e.message || 'Failed to load procurement masters' });
     }
   }, []);
 
-  useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+  const refreshGrids = useCallback(() => {
+    prGrid.refresh();
+    poGrid.refresh();
+    grnGrid.refresh();
+    invGrid.refresh();
+    prtGrid.refresh();
+  }, [prGrid, poGrid, grnGrid, invGrid, prtGrid]);
+
+  useEffect(() => { loadAll(); }, [loadAll]);
 
   const runAction = async (fn, successText) => {
     try {
       await fn();
       setMsg({ type: 'success', text: successText });
-      loadAll();
+      refreshGrids();
     } catch (e) {
       setMsg({ type: 'error', text: e.response?.data?.message || e.message || 'Action failed' });
     }
   };
 
-  // Helper status color
   const getStatusChipColor = (status) => {
     switch (status) {
       case 'DRAFT': return 'default';
       case 'APPROVED': case 'ACCEPTED': case 'POSTED': return 'success';
+      case 'PENDING_APPROVAL': case 'QC_PENDING': return 'warning';
       case 'CONVERTED': return 'primary';
       case 'RECEIVED': return 'info';
       case 'CANCELLED': case 'REJECTED': return 'error';
-      case 'QC_PENDING': return 'warning';
       default: return 'default';
     }
   };
 
-  // Delete Handlers
   const handleOpenDelete = (type, id, code, warning) => {
     setDeleteConfirm({ open: true, type, id, code, warning });
   };
@@ -135,24 +138,13 @@ export const ProcurementPage = () => {
   const handleExecuteDelete = () => {
     const { type, id, code } = deleteConfirm;
     setDeleteConfirm({ open: false, type: '', id: null, code: '', warning: '' });
-    if (type === 'PR') {
-      runAction(() => erpApi.deleteRequisition(id), `Requisition ${code} deleted successfully`);
-    } else if (type === 'PO') {
-      runAction(() => erpApi.deletePurchaseOrder(id), `Purchase Order ${code} deleted successfully`);
-    } else if (type === 'GRN') {
-      runAction(() => erpApi.deleteGrn(id), `GRN ${code} deleted and linked PO reverted to APPROVED`);
-    }
+    if (type === 'PR') runAction(() => erpApi.deleteRequisition(id), `Requisition ${code} deleted`);
+    else if (type === 'PO') runAction(() => erpApi.deletePurchaseOrder(id), `Purchase Order ${code} deleted`);
+    else if (type === 'GRN') runAction(() => erpApi.deleteGrn(id), `GRN ${code} deleted and PO reverted to APPROVED`);
   };
 
-  // PR Edit Handlers
   const openPrEdit = (pr) => {
-    setPrEditData({
-      id: pr.id,
-      reqNo: pr.reqNo,
-      materialId: pr.material?.id || '',
-      quantity: pr.quantity || '',
-      note: pr.note || ''
-    });
+    setPrEditData({ id: pr.id, reqNo: pr.reqNo, materialId: pr.material?.id || '', quantity: pr.quantity || '', note: pr.note || '' });
     setPrEditOpen(true);
   };
 
@@ -166,16 +158,11 @@ export const ProcurementPage = () => {
       materialId: Number(prEditData.materialId),
       quantity: Number(prEditData.quantity),
       note: prEditData.note
-    }), `Requisition ${prEditData.reqNo} updated successfully`);
+    }), `Requisition ${prEditData.reqNo} updated`);
   };
 
-  // PR Convert to PO Handlers
   const openPrConvert = (pr) => {
-    setPrConvertData({
-      pr,
-      supplierId: suppliers[0]?.id || '',
-      rate: ''
-    });
+    setPrConvertData({ pr, supplierId: suppliers[0]?.id || '', rate: '' });
     setPrConvertOpen(true);
   };
 
@@ -194,16 +181,11 @@ export const ProcurementPage = () => {
     }, `Requisition ${prConvertData.pr?.reqNo} converted to Purchase Order`);
   };
 
-  // PO Edit Handlers
   const openPoEdit = (po) => {
     const firstLine = po.lines?.[0] || {};
     setPoEditData({
-      id: po.id,
-      poNo: po.poNo,
-      partyId: po.supplier?.id || '',
-      materialId: firstLine.material?.id || '',
-      quantity: firstLine.quantity || '',
-      rate: firstLine.rate || ''
+      id: po.id, poNo: po.poNo, partyId: po.supplier?.id || '',
+      materialId: firstLine.material?.id || '', quantity: firstLine.quantity || '', rate: firstLine.rate || ''
     });
     setPoEditOpen(true);
   };
@@ -216,32 +198,63 @@ export const ProcurementPage = () => {
     setPoEditOpen(false);
     runAction(() => erpApi.updatePurchaseOrder(poEditData.id, {
       partyId: Number(poEditData.partyId),
-      lines: [{
-        materialId: Number(poEditData.materialId),
-        quantity: Number(poEditData.quantity),
-        rate: Number(poEditData.rate)
-      }]
-    }), `Purchase Order ${poEditData.poNo} updated successfully`);
+      lines: [{ materialId: Number(poEditData.materialId), quantity: Number(poEditData.quantity), rate: Number(poEditData.rate) }]
+    }), `Purchase Order ${poEditData.poNo} updated`);
   };
 
-  // GRN Edit Handlers
+  const openReceiveWeighbridge = (po) => {
+    const firstLine = po.lines?.[0] || {};
+    setWeighbridgeData({
+      poId: po.id, poNo: po.poNo, supplierName: po.supplier?.name || '',
+      materialName: firstLine.material?.name || '', orderedQty: firstLine.quantity || 0, rate: firstLine.rate || 0,
+      truckNumber: '', grossWeight: '', tareWeight: '', netWeight: '', bagCount: '', remarks: ''
+    });
+    setWeighbridgeOpen(true);
+  };
+
+  const handleGrossOrTareChange = (gross, tare) => {
+    let net = '';
+    const g = Number(gross), t = Number(tare);
+    if (!isNaN(g) && !isNaN(t) && gross !== '' && tare !== '') {
+      net = g - t > 0 ? (g - t).toFixed(3) : '0.000';
+    }
+    setWeighbridgeData((prev) => ({ ...prev, grossWeight: gross, tareWeight: tare, netWeight: net }));
+  };
+
+  const handleExecuteReceiveWeighbridge = () => {
+    const { poId, poNo, truckNumber, grossWeight, tareWeight, netWeight, bagCount, remarks } = weighbridgeData;
+    if (grossWeight && tareWeight && Number(grossWeight) < Number(tareWeight)) {
+      setMsg({ type: 'error', text: 'Gross weight cannot be less than Tare weight' });
+      return;
+    }
+    setWeighbridgeOpen(false);
+    runAction(async () => {
+      await erpApi.receiveGoods(poId, {
+        truckNumber,
+        grossWeight: grossWeight ? Number(grossWeight) : null,
+        tareWeight: tareWeight ? Number(tareWeight) : null,
+        netWeight: netWeight ? Number(netWeight) : null,
+        bagCount: bagCount ? Number(bagCount) : null,
+        remarks
+      });
+      setTab('GRN');
+    }, `GRN generated for ${poNo}`);
+  };
+
   const openGrnEdit = (grn) => {
     setGrnEditData({
-      id: grn.id,
-      grnNo: grn.grnNo,
-      lines: (grn.lines || []).map(l => ({
-        id: l.id,
-        materialId: l.material?.id,
-        materialName: l.material?.name,
-        quantity: l.quantity,
-        rate: l.rate
+      id: grn.id, grnNo: grn.grnNo, truckNumber: grn.truckNumber || '',
+      grossWeight: grn.grossWeight || '', tareWeight: grn.tareWeight || '', netWeight: grn.netWeight || '',
+      bagCount: grn.bagCount || '', remarks: grn.remarks || '',
+      lines: (grn.lines || []).map((l) => ({
+        id: l.id, materialId: l.material?.id, materialName: l.material?.name, quantity: l.quantity, rate: l.rate
       }))
     });
     setGrnEditOpen(true);
   };
 
   const handleGrnLineChange = (index, field, value) => {
-    setGrnEditData(prev => {
+    setGrnEditData((prev) => {
       const updatedLines = [...prev.lines];
       updatedLines[index] = { ...updatedLines[index], [field]: value };
       return { ...prev, lines: updatedLines };
@@ -257,817 +270,577 @@ export const ProcurementPage = () => {
     }
     setGrnEditOpen(false);
     runAction(() => erpApi.updateGrn(grnEditData.id, {
-      lines: grnEditData.lines.map(l => ({
-        materialId: Number(l.materialId),
-        quantity: Number(l.quantity),
-        rate: Number(l.rate)
-      }))
-    }), `GRN ${grnEditData.grnNo} updated successfully`);
+      truckNumber: grnEditData.truckNumber,
+      grossWeight: grnEditData.grossWeight ? Number(grnEditData.grossWeight) : null,
+      tareWeight: grnEditData.tareWeight ? Number(grnEditData.tareWeight) : null,
+      netWeight: grnEditData.netWeight ? Number(grnEditData.netWeight) : null,
+      bagCount: grnEditData.bagCount ? Number(grnEditData.bagCount) : null,
+      remarks: grnEditData.remarks,
+      lines: grnEditData.lines.map((l) => ({ materialId: Number(l.materialId), quantity: Number(l.quantity), rate: Number(l.rate) }))
+    }), `GRN ${grnEditData.grnNo} updated`);
   };
 
+  const openCreateReturn = (inv) => {
+    const firstLine = inv.goodsReceipt?.lines?.[0] || {};
+    setReturnData({
+      isEdit: false, id: null, invoiceId: inv.id, materialName: firstLine.material?.name || 'Raw Material',
+      quantity: '', maxQuantity: firstLine.quantity || 0, rate: firstLine.rate || 0, reason: ''
+    });
+    setReturnDialogOpen(true);
+  };
+
+  const openEditReturn = (ret) => {
+    setReturnData({
+      isEdit: true, id: ret.id, invoiceId: ret.purchaseInvoice?.id, materialName: ret.material?.name || '',
+      quantity: ret.quantity, maxQuantity: 999999, rate: ret.amount / (ret.quantity || 1), reason: ret.reason || ''
+    });
+    setReturnDialogOpen(true);
+  };
+
+  const handleSaveReturn = () => {
+    const { isEdit, id, invoiceId, quantity, reason } = returnData;
+    if (!quantity || Number(quantity) <= 0) {
+      setMsg({ type: 'error', text: 'Return quantity must be greater than zero' });
+      return;
+    }
+    setReturnDialogOpen(false);
+    if (isEdit) {
+      runAction(() => erpApi.updatePurchaseReturn(id, { invoiceId, quantity: Number(quantity), reason }), 'Purchase Return updated');
+    } else {
+      runAction(async () => {
+        await erpApi.createPurchaseReturn({ invoiceId: Number(invoiceId), quantity: Number(quantity), reason });
+        setTab('RETURN');
+      }, 'Purchase Return (Debit Note) created');
+    }
+  };
+
+  // Unused client-side arrays replaced by invGrid server-side filtering
+
+  // AG Grid Columns
+  const prCols = useMemo(() => [
+    { headerName: 'Req No', field: 'reqNo', minWidth: 140, cellStyle: { fontWeight: 600 } },
+    { headerName: 'Date', field: 'reqDate', maxWidth: 105 },
+    { headerName: 'Material', valueGetter: (p) => p.data.material?.name || '-' },
+    { headerName: 'Qty', valueGetter: (p) => `${p.data.quantity} ${p.data.material?.unitName || ''}`, maxWidth: 110 },
+    { headerName: 'Note', valueGetter: (p) => p.data.note || '-' },
+    { headerName: 'Status', field: 'status', maxWidth: 110, cellRenderer: (p) => <Chip size="small" label={p.value} color={getStatusChipColor(p.value)} /> },
+    {
+      headerName: 'Actions',
+      sortable: false,
+      filter: false,
+      minWidth: 230,
+      cellRenderer: (p) => (
+        <Stack direction="row" spacing={0.5} alignItems="center">
+          {p.data.status === 'DRAFT' && hasPermission('PO') && (
+            <>
+              <Tooltip title="Edit"><IconButton size="small" color="primary" onClick={() => openPrEdit(p.data)}><EditIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+              <Button size="small" variant="outlined" color="success" onClick={() => runAction(() => erpApi.approveRequisition(p.data.id), `PR ${p.data.reqNo} Approved`)}>Approve</Button>
+              <Button size="small" variant="outlined" color="warning" onClick={() => runAction(() => erpApi.cancelRequisition(p.data.id), `PR ${p.data.reqNo} Cancelled`)}>Cancel</Button>
+              <Tooltip title="Delete"><IconButton size="small" color="error" onClick={() => handleOpenDelete('PR', p.data.id, p.data.reqNo, 'Delete DRAFT requisition?')}><DeleteIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+            </>
+          )}
+          {p.data.status === 'APPROVED' && hasPermission('PO') && (
+            <>
+              <Button size="small" variant="contained" startIcon={<SwapHorizIcon sx={{ fontSize: 14 }} />} onClick={() => openPrConvert(p.data)}>Convert PO</Button>
+              <Button size="small" variant="outlined" color="warning" onClick={() => runAction(() => erpApi.cancelRequisition(p.data.id), `PR ${p.data.reqNo} Cancelled`)}>Cancel</Button>
+            </>
+          )}
+          {p.data.status === 'CANCELLED' && hasPermission('PO') && (
+            <Tooltip title="Delete"><IconButton size="small" color="error" onClick={() => handleOpenDelete('PR', p.data.id, p.data.reqNo, 'Delete cancelled requisition?')}><DeleteIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+          )}
+        </Stack>
+      )
+    }
+  ], []);
+
+  const poCols = useMemo(() => [
+    { headerName: 'PO No', field: 'poNo', minWidth: 140, cellStyle: { fontWeight: 600 } },
+    { headerName: 'Date', field: 'orderDate', maxWidth: 105 },
+    { headerName: 'Supplier', valueGetter: (p) => p.data.supplier?.name || '-', minWidth: 140 },
+    {
+      headerName: 'Items / Qty / Rate',
+      flex: 1.5,
+      minWidth: 185,
+      valueGetter: (p) => (p.data.lines || []).map((l) => `${l.material?.name}: ${l.quantity} @ ₹${l.rate}`).join(', ')
+    },
+    {
+      headerName: 'Total Est. (₹)',
+      maxWidth: 120,
+      cellStyle: { fontWeight: 600 },
+      valueGetter: (p) => (p.data.lines || []).reduce((s, l) => s + Number(l.quantity) * Number(l.rate), 0),
+      valueFormatter: (p) => `₹${Number(p.value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+    },
+    { headerName: 'Status', field: 'status', maxWidth: 110, cellRenderer: (p) => <Chip size="small" label={p.value} color={getStatusChipColor(p.value)} /> },
+    {
+      headerName: 'Actions',
+      sortable: false,
+      filter: false,
+      minWidth: 250,
+      cellRenderer: (p) => (
+        <Stack direction="row" spacing={0.5} alignItems="center">
+          {p.data.status === 'DRAFT' && (
+            <>
+              {hasPermission('PO') && <Tooltip title="Edit"><IconButton size="small" color="primary" onClick={() => openPoEdit(p.data)}><EditIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}
+              {(isAdmin || hasPermission('PO')) && <Button size="small" variant="outlined" color="success" onClick={() => runAction(() => erpApi.approvePurchaseOrder(p.data.id), `PO ${p.data.poNo} Approved`)}>{isAdmin ? 'Approve (Admin)' : 'Approve'}</Button>}
+              {hasPermission('PO') && <Button size="small" variant="outlined" color="warning" onClick={() => runAction(() => erpApi.cancelPurchaseOrder(p.data.id), `PO ${p.data.poNo} Cancelled`)}>Cancel</Button>}
+              {hasPermission('PO') && <Tooltip title="Delete"><IconButton size="small" color="error" onClick={() => handleOpenDelete('PO', p.data.id, p.data.poNo, 'Delete DRAFT PO?')}><DeleteIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}
+            </>
+          )}
+          {p.data.status === 'APPROVED' && (
+            <>
+              {(hasPermission('GRN') || hasPermission('PO')) && <Button size="small" variant="contained" startIcon={<LocalShippingIcon sx={{ fontSize: 14 }} />} onClick={() => openReceiveWeighbridge(p.data)}>Receive (GRN)</Button>}
+              {hasPermission('PO') && <Button size="small" variant="outlined" color="warning" onClick={() => runAction(() => erpApi.cancelPurchaseOrder(p.data.id), `PO ${p.data.poNo} Cancelled`)}>Cancel</Button>}
+            </>
+          )}
+          {p.data.status === 'CANCELLED' && hasPermission('PO') && (
+            <Tooltip title="Delete"><IconButton size="small" color="error" onClick={() => handleOpenDelete('PO', p.data.id, p.data.poNo, 'Delete cancelled PO?')}><DeleteIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+          )}
+        </Stack>
+      )
+    }
+  ], [isAdmin]);
+
+  const grnCols = useMemo(() => [
+    { headerName: 'GRN No', field: 'grnNo', minWidth: 140, cellStyle: { fontWeight: 600 } },
+    { headerName: 'Date', field: 'receiptDate', maxWidth: 105 },
+    { headerName: 'PO Ref', valueGetter: (p) => p.data.purchaseOrder?.poNo || '-', minWidth: 130 },
+    { headerName: 'Truck / Bags', minWidth: 130, valueGetter: (p) => `${p.data.truckNumber || 'N/A'} (${p.data.bagCount || '-'} Bags)` },
+    { headerName: 'Gross / Tare / Net', minWidth: 150, valueGetter: (p) => p.data.netWeight ? `Net: ${p.data.netWeight} Kg (G:${p.data.grossWeight || '-'} T:${p.data.tareWeight || '-'})` : 'Standard Wt' },
+    { headerName: 'Supplier', valueGetter: (p) => p.data.purchaseOrder?.supplier?.name || '-', minWidth: 130 },
+    { headerName: 'Items', minWidth: 150, valueGetter: (p) => (p.data.lines || []).map((l) => `${l.material?.name}: ${l.quantity} @ ₹${l.rate}`).join(', ') },
+    { headerName: 'Status', field: 'status', maxWidth: 115, cellRenderer: (p) => <Chip size="small" label={p.value} color={getStatusChipColor(p.value)} /> },
+    {
+      headerName: 'Actions',
+      sortable: false,
+      filter: false,
+      minWidth: 260,
+      cellRenderer: (p) => (
+        <Stack direction="row" spacing={0.5} alignItems="center">
+          {p.data.status === 'QC_PENDING' && (
+            <>
+              {(hasPermission('GRN') || hasPermission('PO')) && <Tooltip title="Edit"><IconButton size="small" color="primary" onClick={() => openGrnEdit(p.data)}><EditIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}
+              {hasPermission('QC') && (
+                <>
+                  <Button size="small" variant="outlined" color="success" onClick={() => runAction(() => erpApi.performQc(p.data.id, true), `QC Accepted: ${p.data.grnNo}`)}>Accept QC</Button>
+                  <Button size="small" variant="outlined" color="error" onClick={() => runAction(() => erpApi.performQc(p.data.id, false), `QC Rejected: ${p.data.grnNo}`)}>Reject</Button>
+                </>
+              )}
+              {(hasPermission('GRN') || hasPermission('PO')) && <Tooltip title="Delete"><IconButton size="small" color="error" onClick={() => handleOpenDelete('GRN', p.data.id, p.data.grnNo, 'Deleting GRN reverts PO to APPROVED. Proceed?')}><DeleteIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}
+            </>
+          )}
+          {p.data.status === 'ACCEPTED' && (hasPermission('PI') || hasPermission('PO')) && (
+            <Button size="small" variant="contained" onClick={() => runAction(() => erpApi.createPurchaseInvoice(p.data.id), `Invoice created for ${p.data.grnNo}`)}>Create Invoice</Button>
+          )}
+          {p.data.status === 'REJECTED' && (hasPermission('GRN') || hasPermission('PO')) && (
+            <Tooltip title="Delete"><IconButton size="small" color="error" onClick={() => handleOpenDelete('GRN', p.data.id, p.data.grnNo, 'Delete rejected GRN and reset PO?')}><DeleteIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+          )}
+        </Stack>
+      )
+    }
+  ], []);
+
+  const activeInvCols = useMemo(() => [
+    { headerName: 'Invoice No', field: 'invoiceNo', minWidth: 140, cellStyle: { fontWeight: 600 } },
+    { headerName: 'Date', field: 'invoiceDate', maxWidth: 105 },
+    { headerName: 'Supplier', valueGetter: (p) => p.data.supplier?.name || '-', minWidth: 140 },
+    { headerName: 'GRN Ref', valueGetter: (p) => p.data.goodsReceipt?.grnNo || '-', minWidth: 135 },
+    { headerName: 'Total (₹)', field: 'totalAmount', maxWidth: 120, cellStyle: { fontWeight: 600 }, valueFormatter: (p) => `₹${Number(p.value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` },
+    { headerName: 'Approval', field: 'status', maxWidth: 135, cellRenderer: (p) => <Chip size="small" label={p.value} color={getStatusChipColor(p.value)} /> },
+    {
+      headerName: 'Settlement',
+      maxWidth: 145,
+      cellRenderer: (p) => {
+        const isApproved = p.data.status === 'APPROVED' || p.data.status === 'POSTED';
+        return <Chip size="small" label={isApproved ? 'Settled in Finance' : 'Awaiting Admin'} color={isApproved ? 'info' : 'default'} variant="outlined" />;
+      }
+    },
+    {
+      headerName: 'Actions',
+      sortable: false,
+      filter: false,
+      minWidth: 230,
+      cellRenderer: (p) => {
+        const isApproved = p.data.status === 'APPROVED' || p.data.status === 'POSTED';
+        const paid = Number(p.data.paidAmount || 0);
+        return (
+          <Stack direction="row" spacing={0.5} alignItems="center">
+            {p.data.status === 'PENDING_APPROVAL' && (
+              <>
+                {isAdmin && <Button size="small" variant="contained" color="success" startIcon={<CheckCircleIcon sx={{ fontSize: 14 }} />} onClick={() => runAction(() => erpApi.approvePurchaseInvoice(p.data.id), `Invoice ${p.data.invoiceNo} Approved & Posted to Finance`)}>Approve</Button>}
+                {(hasPermission('PI') || isAdmin) && <Button size="small" variant="outlined" color="warning" onClick={() => runAction(() => erpApi.cancelPurchaseInvoice(p.data.id), `Cancelled ${p.data.invoiceNo}`)}>Cancel</Button>}
+              </>
+            )}
+            {isApproved && (
+              <>
+                {(hasPermission('PI') || isAdmin) && <Button size="small" variant="outlined" color="secondary" onClick={() => openCreateReturn(p.data)}>Return</Button>}
+                {paid === 0 && (hasPermission('PI') || isAdmin) && <Button size="small" variant="outlined" color="error" onClick={() => runAction(() => erpApi.cancelPurchaseInvoice(p.data.id), `Reversed ${p.data.invoiceNo}`)}>Cancel</Button>}
+              </>
+            )}
+          </Stack>
+        );
+      }
+    }
+  ], [isAdmin]);
+
+  const cancelledInvCols = useMemo(() => [
+    { headerName: 'Invoice No', field: 'invoiceNo', minWidth: 145, cellStyle: { fontWeight: 600 } },
+    { headerName: 'Date', field: 'invoiceDate', maxWidth: 110 },
+    { headerName: 'Supplier', valueGetter: (p) => p.data.supplier?.name || '-' },
+    { headerName: 'GRN Ref', valueGetter: (p) => p.data.goodsReceipt?.grnNo || '-' },
+    { headerName: 'Amount (₹)', field: 'totalAmount', cellStyle: { fontWeight: 600 }, valueFormatter: (p) => `₹${Number(p.value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` },
+    { headerName: 'Status', maxWidth: 150, cellRenderer: () => <Chip size="small" label="CANCELLED / REVERSED" color="error" /> }
+  ], []);
+
+  const prtCols = useMemo(() => [
+    { headerName: 'Return No', field: 'returnNo', minWidth: 145, cellStyle: { fontWeight: 600 } },
+    { headerName: 'Date', field: 'returnDate', maxWidth: 105 },
+    { headerName: 'Invoice Ref', valueGetter: (p) => p.data.purchaseInvoice?.invoiceNo || '-', minWidth: 140 },
+    { headerName: 'Supplier', valueGetter: (p) => p.data.purchaseInvoice?.supplier?.name || '-', minWidth: 140 },
+    { headerName: 'Material', valueGetter: (p) => p.data.material?.name || '-' },
+    { headerName: 'Qty', field: 'quantity', maxWidth: 95 },
+    { headerName: 'Debit Amt (₹)', field: 'amount', cellStyle: { fontWeight: 600, color: '#d32f2f' }, valueFormatter: (p) => `₹${Number(p.value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` },
+    { headerName: 'Reason', valueGetter: (p) => p.data.reason || 'Goods Return' },
+    {
+      headerName: 'Actions',
+      sortable: false,
+      filter: false,
+      maxWidth: 95,
+      cellRenderer: (p) => (hasPermission('PI') || isAdmin) ? (
+        <Tooltip title="Edit"><IconButton size="small" color="primary" onClick={() => openEditReturn(p.data)}><EditIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+      ) : null
+    }
+  ], [isAdmin]);
+
   return (
-    <Box display="flex" flexDirection="column" gap={3}>
-      <Typography variant="h5" fontWeight={600}>
-        Procure-to-Pay (P2P) Management
-      </Typography>
+    <Box display="flex" flexDirection="column" gap={2}>
+      <Typography variant="h5" fontWeight={600}>Procure-to-Pay (P2P) Management</Typography>
+      {msg.text && <Alert severity={msg.type} onClose={() => setMsg({ type: '', text: '' })}>{msg.text}</Alert>}
 
-      {msg.text && (
-        <Alert severity={msg.type} onClose={() => setMsg({ type: '', text: '' })}>
-          {msg.text}
-        </Alert>
-      )}
-
-      {/* Navigation Tabs */}
-      <Tabs
-        value={tab}
-        onChange={(e, val) => setTab(val)}
-        variant="scrollable"
-        scrollButtons="auto"
-        sx={{ borderBottom: 1, borderColor: 'divider' }}
-      >
-        <Tab icon={<AssignmentIcon fontSize="small" />} iconPosition="start" label={`Requisitions (${requisitions.length})`} value="PR" />
-        <Tab icon={<ShoppingCartIcon fontSize="small" />} iconPosition="start" label={`Purchase Orders (${orders.length})`} value="PO" />
-        <Tab icon={<InventoryIcon fontSize="small" />} iconPosition="start" label={`Goods Receipts (${grns.length})`} value="GRN" />
-        <Tab icon={<ReceiptIcon fontSize="small" />} iconPosition="start" label={`Invoices (${invoices.length})`} value="PI" />
-        <Tab icon={<AssignmentReturnIcon fontSize="small" />} iconPosition="start" label={`Returns (${returns.length})`} value="RETURN" />
+      <Tabs value={tab} onChange={(e, val) => setTab(val)} variant="scrollable" scrollButtons="auto" sx={{ borderBottom: 1, borderColor: 'divider' }}>
+        <Tab icon={<AssignmentIcon fontSize="small" />} iconPosition="start" label={`Requisitions (${prGrid.totalElements})`} value="PR" />
+        <Tab icon={<ShoppingCartIcon fontSize="small" />} iconPosition="start" label={`Purchase Orders (${poGrid.totalElements})`} value="PO" />
+        <Tab icon={<InventoryIcon fontSize="small" />} iconPosition="start" label={`Goods Receipts (${grnGrid.totalElements})`} value="GRN" />
+        <Tab icon={<ReceiptIcon fontSize="small" />} iconPosition="start" label={`Invoices (${invGrid.totalElements})`} value="PI" />
+        <Tab icon={<AssignmentReturnIcon fontSize="small" />} iconPosition="start" label={`Returns (${prtGrid.totalElements})`} value="RETURN" />
       </Tabs>
 
-      {/* TAB 1: REQUISITIONS (PR) */}
       {tab === 'PR' && (
-        <Stack spacing={3}>
+        <Stack spacing={2}>
           {hasPermission('PO') && (
-            <Card variant="outlined">
-              <CardContent>
-                <Typography variant="h6" gutterBottom>
-                  Create Purchase Requisition (PR)
-                </Typography>
-                <DynamicFormikForm
-                  inline
-                  fields={[
-                    {
-                      name: 'materialId',
-                      label: 'Raw Material (Paddy/Bags/Chemical)',
-                      type: 'select',
-                      options: materials.map(m => ({ value: m.id, label: `${m.name} (${m.code})` }))
-                    },
-                    { name: 'quantity', label: 'Required Quantity', type: 'number' },
-                    { name: 'note', label: 'Requirement Note / Purpose', type: 'text' }
-                  ]}
-                  initialValues={{
-                    materialId: materials[0]?.id || '',
-                    quantity: '',
-                    note: ''
-                  }}
-                  validationSchema={Yup.object({
-                    materialId: Yup.number().required('Material is required'),
-                    quantity: Yup.number().moreThan(0, 'Must be positive').required('Quantity is required'),
-                    note: Yup.string()
-                  })}
-                  onSubmit={(vals, { resetForm }) =>
-                    runAction(async () => {
-                      await erpApi.createRequisition({
-                        materialId: Number(vals.materialId),
-                        quantity: Number(vals.quantity),
-                        note: vals.note
-                      });
-                      resetForm();
-                    }, 'Purchase Requisition created successfully')
-                  }
-                  submitLabel="Create Requisition"
-                />
-              </CardContent>
-            </Card>
+            <Card variant="outlined"><CardContent>
+              <Typography variant="h6" gutterBottom>Create Purchase Requisition (PR)</Typography>
+              <DynamicFormikForm
+                inline
+                fields={[
+                  { name: 'materialId', label: 'Raw Material', type: 'select', options: materials.map((m) => ({ value: m.id, label: `${m.name} (${m.code})` })) },
+                  { name: 'quantity', label: 'Required Quantity', type: 'number' },
+                  { name: 'note', label: 'Requirement Note', type: 'text' }
+                ]}
+                initialValues={{ materialId: materials[0]?.id || '', quantity: '', note: '' }}
+                validationSchema={Yup.object({ materialId: Yup.number().required(), quantity: Yup.number().moreThan(0).required(), note: Yup.string() })}
+                onSubmit={(vals, { resetForm }) => runAction(async () => {
+                  await erpApi.createRequisition({ materialId: Number(vals.materialId), quantity: Number(vals.quantity), note: vals.note });
+                  resetForm();
+                }, 'Purchase Requisition created')}
+                submitLabel="Create PR"
+              />
+            </CardContent></Card>
           )}
-
-          <Card variant="outlined">
-            <CardContent>
-              <Typography variant="h6" gutterBottom>
-                Purchase Requisitions Register
-              </Typography>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Req No</TableCell>
-                    <TableCell>Date</TableCell>
-                    <TableCell>Material</TableCell>
-                    <TableCell align="right">Qty</TableCell>
-                    <TableCell>Note</TableCell>
-                    <TableCell>Status</TableCell>
-                    <TableCell align="right">Actions</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {requisitions.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={7} align="center">No requisitions found</TableCell>
-                    </TableRow>
-                  ) : (
-                    requisitions.map((r) => (
-                      <TableRow key={r.id}>
-                        <TableCell sx={{ fontWeight: 600 }}>{r.reqNo}</TableCell>
-                        <TableCell>{r.reqDate}</TableCell>
-                        <TableCell>{r.material?.name}</TableCell>
-                        <TableCell align="right">{r.quantity} {r.material?.unit?.symbol || ''}</TableCell>
-                        <TableCell>{r.note || '-'}</TableCell>
-                        <TableCell>
-                          <Chip size="small" label={r.status} color={getStatusChipColor(r.status)} />
-                        </TableCell>
-                        <TableCell align="right">
-                          <Stack direction="row" spacing={1} justifyContent="flex-end">
-                            {r.status === 'DRAFT' && hasPermission('PO') && (
-                              <>
-                                <Tooltip title="Edit Requisition">
-                                  <IconButton size="small" color="primary" onClick={() => openPrEdit(r)}>
-                                    <EditIcon fontSize="small" />
-                                  </IconButton>
-                                </Tooltip>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  color="success"
-                                  onClick={() => runAction(() => erpApi.approveRequisition(r.id), `Requisition ${r.reqNo} Approved`)}
-                                >
-                                  Approve
-                                </Button>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  color="warning"
-                                  onClick={() => runAction(() => erpApi.cancelRequisition(r.id), `Requisition ${r.reqNo} Cancelled`)}
-                                >
-                                  Cancel
-                                </Button>
-                                <Tooltip title="Delete Requisition">
-                                  <IconButton
-                                    size="small"
-                                    color="error"
-                                    onClick={() => handleOpenDelete('PR', r.id, r.reqNo, 'Are you sure you want to delete this DRAFT requisition?')}
-                                  >
-                                    <DeleteIcon fontSize="small" />
-                                  </IconButton>
-                                </Tooltip>
-                              </>
-                            )}
-
-                            {r.status === 'APPROVED' && hasPermission('PO') && (
-                              <>
-                                <Button
-                                  size="small"
-                                  variant="contained"
-                                  color="primary"
-                                  startIcon={<SwapHorizIcon />}
-                                  onClick={() => openPrConvert(r)}
-                                >
-                                  Convert to PO
-                                </Button>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  color="warning"
-                                  onClick={() => runAction(() => erpApi.cancelRequisition(r.id), `Requisition ${r.reqNo} Cancelled`)}
-                                >
-                                  Cancel
-                                </Button>
-                              </>
-                            )}
-
-                            {r.status === 'CANCELLED' && hasPermission('PO') && (
-                              <Tooltip title="Delete Cancelled Requisition">
-                                <IconButton
-                                  size="small"
-                                  color="error"
-                                  onClick={() => handleOpenDelete('PR', r.id, r.reqNo, 'Are you sure you want to delete this cancelled requisition?')}
-                                >
-                                  <DeleteIcon fontSize="small" />
-                                </IconButton>
-                              </Tooltip>
-                            )}
-                          </Stack>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+          <Card variant="outlined"><CardContent>
+            <ErpDataGrid
+              title="Purchase Requisitions Register"
+              rowData={prGrid.rows}
+              columnDefs={prCols}
+              exportFileName="purchase-requisitions"
+              serverSide
+              page={prGrid.page}
+              pageSize={prGrid.size}
+              totalElements={prGrid.totalElements}
+              totalPages={prGrid.totalPages}
+              onPageChange={prGrid.setPage}
+              onPageSizeChange={prGrid.setSize}
+              searchValue={prGrid.search}
+              onSearchChange={prGrid.setSearch}
+              filterControls={
+                <TextField select size="small" label="Status" value={prGrid.filters.status || ''} onChange={(e) => prGrid.setFilter('status', e.target.value)} sx={{ width: 135 }}>
+                  <MenuItem value="">All Status</MenuItem>
+                  <MenuItem value="DRAFT">DRAFT</MenuItem>
+                  <MenuItem value="APPROVED">APPROVED</MenuItem>
+                  <MenuItem value="CONVERTED">CONVERTED</MenuItem>
+                  <MenuItem value="CANCELLED">CANCELLED</MenuItem>
+                </TextField>
+              }
+            />
+          </CardContent></Card>
         </Stack>
       )}
 
-      {/* TAB 2: PURCHASE ORDERS (PO) */}
       {tab === 'PO' && (
-        <Stack spacing={3}>
+        <Stack spacing={2}>
           {hasPermission('PO') && (
-            <Card variant="outlined">
-              <CardContent>
-                <Typography variant="h6" gutterBottom>
-                  New Purchase Order (Direct)
-                </Typography>
-                <DynamicFormikForm
-                  inline
-                  fields={[
-                    {
-                      name: 'partyId',
-                      label: 'Supplier / Mandi Trader',
-                      type: 'select',
-                      options: suppliers.map((s) => ({ value: s.id, label: s.name }))
-                    },
-                    {
-                      name: 'materialId',
-                      label: 'Material (Paddy/Bags)',
-                      type: 'select',
-                      options: materials.map((m) => ({ value: m.id, label: `${m.name} (${m.code})` }))
-                    },
-                    { name: 'quantity', label: 'Quantity', type: 'number' },
-                    { name: 'rate', label: 'Rate (₹)', type: 'number' }
-                  ]}
-                  initialValues={{
-                    partyId: suppliers[0]?.id || '',
-                    materialId: materials[0]?.id || '',
-                    quantity: '',
-                    rate: ''
-                  }}
-                  validationSchema={Yup.object({
-                    partyId: Yup.number().required('Supplier is required'),
-                    materialId: Yup.number().required('Material is required'),
-                    quantity: Yup.number().moreThan(0, 'Quantity must be positive').required(),
-                    rate: Yup.number().moreThan(0, 'Rate must be positive').required()
-                  })}
-                  onSubmit={(vals, { resetForm }) =>
-                    runAction(async () => {
-                      await erpApi.createPurchaseOrder({
-                        partyId: Number(vals.partyId),
-                        lines: [
-                          {
-                            materialId: Number(vals.materialId),
-                            quantity: Number(vals.quantity),
-                            rate: Number(vals.rate)
-                          }
-                        ]
-                      });
-                      resetForm();
-                    }, 'Purchase Order Created Successfully')
-                  }
-                  submitLabel="Create PO"
-                />
-              </CardContent>
-            </Card>
+            <Card variant="outlined"><CardContent>
+              <Typography variant="h6" gutterBottom>New Purchase Order (Direct)</Typography>
+              <DynamicFormikForm
+                inline
+                fields={[
+                  { name: 'partyId', label: 'Supplier / Mandi Trader', type: 'select', options: suppliers.map((s) => ({ value: s.id, label: s.name })) },
+                  { name: 'materialId', label: 'Material', type: 'select', options: materials.map((m) => ({ value: m.id, label: `${m.name} (${m.code})` })) },
+                  { name: 'quantity', label: 'Quantity', type: 'number' },
+                  { name: 'rate', label: 'Rate (₹)', type: 'number' }
+                ]}
+                initialValues={{ partyId: suppliers[0]?.id || '', materialId: materials[0]?.id || '', quantity: '', rate: '' }}
+                validationSchema={Yup.object({ partyId: Yup.number().required(), materialId: Yup.number().required(), quantity: Yup.number().moreThan(0).required(), rate: Yup.number().moreThan(0).required() })}
+                onSubmit={(vals, { resetForm }) => runAction(async () => {
+                  await erpApi.createPurchaseOrder({ partyId: Number(vals.partyId), lines: [{ materialId: Number(vals.materialId), quantity: Number(vals.quantity), rate: Number(vals.rate) }] });
+                  resetForm();
+                }, 'Purchase Order Created')}
+                submitLabel="Create PO"
+              />
+            </CardContent></Card>
           )}
-
-          <Card variant="outlined">
-            <CardContent>
-              <Typography variant="h6" gutterBottom>
-                Purchase Orders Register
-              </Typography>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>PO No</TableCell>
-                    <TableCell>Date</TableCell>
-                    <TableCell>Supplier</TableCell>
-                    <TableCell>Items / Quantities / Rate</TableCell>
-                    <TableCell align="right">Total Est. (₹)</TableCell>
-                    <TableCell>Status</TableCell>
-                    <TableCell align="right">Actions</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {orders.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={7} align="center">No purchase orders found</TableCell>
-                    </TableRow>
-                  ) : (
-                    orders.map((o) => {
-                      const totalAmt = (o.lines || []).reduce(
-                        (sum, l) => sum + (Number(l.quantity) * Number(l.rate)),
-                        0
-                      );
-                      return (
-                        <TableRow key={o.id}>
-                          <TableCell sx={{ fontWeight: 600 }}>{o.poNo}</TableCell>
-                          <TableCell>{o.orderDate}</TableCell>
-                          <TableCell>{o.supplier?.name}</TableCell>
-                          <TableCell>
-                            {(o.lines || []).map((l, idx) => (
-                              <Typography key={idx} variant="body2" sx={{ fontSize: '0.85rem' }}>
-                                {l.material?.name}: {l.quantity} @ ₹{l.rate}
-                              </Typography>
-                            ))}
-                          </TableCell>
-                          <TableCell align="right" sx={{ fontWeight: 600 }}>
-                            ₹{totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          </TableCell>
-                          <TableCell>
-                            <Chip size="small" label={o.status} color={getStatusChipColor(o.status)} />
-                          </TableCell>
-                          <TableCell align="right">
-                            <Stack direction="row" spacing={1} justifyContent="flex-end">
-                              {o.status === 'DRAFT' && hasPermission('PO') && (
-                                <>
-                                  <Tooltip title="Edit Purchase Order">
-                                    <IconButton size="small" color="primary" onClick={() => openPoEdit(o)}>
-                                      <EditIcon fontSize="small" />
-                                    </IconButton>
-                                  </Tooltip>
-                                  <Button
-                                    size="small"
-                                    variant="outlined"
-                                    color="success"
-                                    onClick={() => runAction(() => erpApi.approvePurchaseOrder(o.id), `PO ${o.poNo} Approved`)}
-                                  >
-                                    Approve
-                                  </Button>
-                                  <Button
-                                    size="small"
-                                    variant="outlined"
-                                    color="warning"
-                                    onClick={() => runAction(() => erpApi.cancelPurchaseOrder(o.id), `PO ${o.poNo} Cancelled`)}
-                                  >
-                                    Cancel
-                                  </Button>
-                                  <Tooltip title="Delete Purchase Order">
-                                    <IconButton
-                                      size="small"
-                                      color="error"
-                                      onClick={() => handleOpenDelete('PO', o.id, o.poNo, 'Are you sure you want to delete this DRAFT Purchase Order?')}
-                                    >
-                                      <DeleteIcon fontSize="small" />
-                                    </IconButton>
-                                  </Tooltip>
-                                </>
-                              )}
-
-                              {o.status === 'APPROVED' && (
-                                <>
-                                  {hasPermission('GRN') && (
-                                    <Button
-                                      size="small"
-                                      variant="contained"
-                                      color="primary"
-                                      onClick={() => runAction(() => erpApi.receiveGoods(o.id), `Goods Receipt (GRN) Generated for ${o.poNo}`)}
-                                    >
-                                      Receive (GRN)
-                                    </Button>
-                                  )}
-                                  {hasPermission('PO') && (
-                                    <Button
-                                      size="small"
-                                      variant="outlined"
-                                      color="warning"
-                                      onClick={() => runAction(() => erpApi.cancelPurchaseOrder(o.id), `PO ${o.poNo} Cancelled`)}
-                                    >
-                                      Cancel
-                                    </Button>
-                                  )}
-                                </>
-                              )}
-
-                              {o.status === 'CANCELLED' && hasPermission('PO') && (
-                                <Tooltip title="Delete Cancelled Purchase Order">
-                                  <IconButton
-                                    size="small"
-                                    color="error"
-                                    onClick={() => handleOpenDelete('PO', o.id, o.poNo, 'Are you sure you want to delete this cancelled PO?')}
-                                  >
-                                    <DeleteIcon fontSize="small" />
-                                  </IconButton>
-                                </Tooltip>
-                              )}
-                            </Stack>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+          <Card variant="outlined"><CardContent>
+            <ErpDataGrid
+              title="Purchase Orders Register"
+              rowData={poGrid.rows}
+              columnDefs={poCols}
+              exportFileName="purchase-orders"
+              serverSide
+              page={poGrid.page}
+              pageSize={poGrid.size}
+              totalElements={poGrid.totalElements}
+              totalPages={poGrid.totalPages}
+              onPageChange={poGrid.setPage}
+              onPageSizeChange={poGrid.setSize}
+              searchValue={poGrid.search}
+              onSearchChange={poGrid.setSearch}
+              filterControls={
+                <TextField select size="small" label="PO Status" value={poGrid.filters.status || ''} onChange={(e) => poGrid.setFilter('status', e.target.value)} sx={{ width: 135 }}>
+                  <MenuItem value="">All Status</MenuItem>
+                  <MenuItem value="DRAFT">DRAFT</MenuItem>
+                  <MenuItem value="APPROVED">APPROVED</MenuItem>
+                  <MenuItem value="RECEIVED">RECEIVED</MenuItem>
+                  <MenuItem value="CANCELLED">CANCELLED</MenuItem>
+                </TextField>
+              }
+            />
+          </CardContent></Card>
         </Stack>
       )}
 
-      {/* TAB 3: GOODS RECEIPTS (GRN) */}
       {tab === 'GRN' && (
-        <Card variant="outlined">
-          <CardContent>
-            <Typography variant="h6" gutterBottom>
-              Goods Receipt Notes (Weighbridge & Quality Inspection)
-            </Typography>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>GRN No</TableCell>
-                  <TableCell>Date</TableCell>
-                  <TableCell>PO Ref</TableCell>
-                  <TableCell>Supplier</TableCell>
-                  <TableCell>Received Items (Qty & Rate)</TableCell>
-                  <TableCell>Status</TableCell>
-                  <TableCell align="right">Actions</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {grns.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={7} align="center">No Goods Receipts found</TableCell>
-                  </TableRow>
-                ) : (
-                  grns.map((g) => (
-                    <TableRow key={g.id}>
-                      <TableCell sx={{ fontWeight: 600 }}>{g.grnNo}</TableCell>
-                      <TableCell>{g.receiptDate}</TableCell>
-                      <TableCell>{g.purchaseOrder?.poNo}</TableCell>
-                      <TableCell>{g.purchaseOrder?.supplier?.name}</TableCell>
-                      <TableCell>
-                        {(g.lines || []).map((l, idx) => (
-                          <Typography key={idx} variant="body2" sx={{ fontSize: '0.85rem' }}>
-                            {l.material?.name}: {l.quantity} @ ₹{l.rate}
-                          </Typography>
-                        ))}
-                      </TableCell>
-                      <TableCell>
-                        <Chip size="small" label={g.status} color={getStatusChipColor(g.status)} />
-                      </TableCell>
-                      <TableCell align="right">
-                        <Stack direction="row" spacing={1} justifyContent="flex-end">
-                          {g.status === 'QC_PENDING' && (
-                            <>
-                              {hasPermission('GRN') && (
-                                <Tooltip title="Edit GRN quantities / rates">
-                                  <IconButton size="small" color="primary" onClick={() => openGrnEdit(g)}>
-                                    <EditIcon fontSize="small" />
-                                  </IconButton>
-                                </Tooltip>
-                              )}
-                              {hasPermission('QC') && (
-                                <>
-                                  <Button
-                                    size="small"
-                                    variant="outlined"
-                                    color="success"
-                                    startIcon={<CheckCircleIcon />}
-                                    onClick={() => runAction(() => erpApi.performQc(g.id, true), `QC Accepted: Stock updated for ${g.grnNo}`)}
-                                  >
-                                    Accept QC
-                                  </Button>
-                                  <Button
-                                    size="small"
-                                    variant="outlined"
-                                    color="error"
-                                    startIcon={<CancelIcon />}
-                                    onClick={() => runAction(() => erpApi.performQc(g.id, false), `QC Rejected for ${g.grnNo}`)}
-                                  >
-                                    Reject QC
-                                  </Button>
-                                </>
-                              )}
-                              {hasPermission('GRN') && (
-                                <Tooltip title="Delete GRN (Reverts PO to APPROVED)">
-                                  <IconButton
-                                    size="small"
-                                    color="error"
-                                    onClick={() => handleOpenDelete('GRN', g.id, g.grnNo, 'Deleting this GRN will automatically revert the linked PO back to APPROVED status so it can be re-received. Proceed?')}
-                                  >
-                                    <DeleteIcon fontSize="small" />
-                                  </IconButton>
-                                </Tooltip>
-                              )}
-                            </>
-                          )}
-
-                          {g.status === 'ACCEPTED' && hasPermission('PI') && (
-                            <Button
-                              size="small"
-                              variant="contained"
-                              color="primary"
-                              onClick={() => runAction(() => erpApi.createPurchaseInvoice(g.id), `Purchase Invoice created for ${g.grnNo}`)}
-                            >
-                              Create Invoice
-                            </Button>
-                          )}
-
-                          {g.status === 'REJECTED' && hasPermission('GRN') && (
-                            <Tooltip title="Delete Rejected GRN">
-                              <IconButton
-                                size="small"
-                                color="error"
-                                onClick={() => handleOpenDelete('GRN', g.id, g.grnNo, 'Deleting this rejected GRN will reset the PO back to APPROVED. Proceed?')}
-                              >
-                                <DeleteIcon fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
-                          )}
-                        </Stack>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+        <Card variant="outlined"><CardContent>
+          <ErpDataGrid
+            title="Goods Receipt Notes (Weighbridge & Quality Inspection)"
+            rowData={grnGrid.rows}
+            columnDefs={grnCols}
+            exportFileName="goods-receipts"
+            serverSide
+            page={grnGrid.page}
+            pageSize={grnGrid.size}
+            totalElements={grnGrid.totalElements}
+            totalPages={grnGrid.totalPages}
+            onPageChange={grnGrid.setPage}
+            onPageSizeChange={grnGrid.setSize}
+            searchValue={grnGrid.search}
+            onSearchChange={grnGrid.setSearch}
+            filterControls={
+              <TextField select size="small" label="QC Status" value={grnGrid.filters.status || ''} onChange={(e) => grnGrid.setFilter('status', e.target.value)} sx={{ width: 140 }}>
+                <MenuItem value="">All Status</MenuItem>
+                <MenuItem value="QC_PENDING">QC_PENDING</MenuItem>
+                <MenuItem value="ACCEPTED">ACCEPTED</MenuItem>
+                <MenuItem value="REJECTED">REJECTED</MenuItem>
+                <MenuItem value="INVOICED">INVOICED</MenuItem>
+              </TextField>
+            }
+          />
+        </CardContent></Card>
       )}
 
-      {/* TAB 4: PURCHASE INVOICES (PI) */}
       {tab === 'PI' && (
-        <Card variant="outlined">
-          <CardContent>
-            <Typography variant="h6" gutterBottom>
-              Purchase Invoices (Financial Payables)
-            </Typography>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Invoice No</TableCell>
-                  <TableCell>Date</TableCell>
-                  <TableCell>GRN Ref</TableCell>
-                  <TableCell>Supplier</TableCell>
-                  <TableCell align="right">Total Amount (₹)</TableCell>
-                  <TableCell>Status</TableCell>
-                  <TableCell align="right">Actions</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {invoices.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={7} align="center">No purchase invoices found</TableCell>
-                  </TableRow>
-                ) : (
-                  invoices.map((i) => (
-                    <TableRow key={i.id}>
-                      <TableCell sx={{ fontWeight: 600 }}>{i.invoiceNo}</TableCell>
-                      <TableCell>{i.invoiceDate}</TableCell>
-                      <TableCell>{i.goodsReceipt?.grnNo}</TableCell>
-                      <TableCell>{i.supplier?.name}</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 600 }}>
-                        ₹{Number(i.totalAmount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                      </TableCell>
-                      <TableCell>
-                        <Chip size="small" label={i.status} color={getStatusChipColor(i.status)} />
-                      </TableCell>
-                      <TableCell align="right">
-                        {i.status === 'POSTED' && hasPermission('PI') && (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            color="error"
-                            onClick={() => runAction(() => erpApi.cancelPurchaseInvoice(i.id), `Invoice ${i.invoiceNo} reversed in accounting`)}
-                          >
-                            Cancel (Reverse)
-                          </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+        <Card variant="outlined"><CardContent>
+          <ErpDataGrid
+            title={invoiceView === 'ACTIVE' ? 'Purchase Invoices Register' : 'Cancelled Purchase Invoices (GL Reversed)'}
+            rowData={invGrid.rows}
+            columnDefs={invoiceView === 'ACTIVE' ? activeInvCols : cancelledInvCols}
+            exportFileName={invoiceView === 'ACTIVE' ? 'purchase-invoices' : 'cancelled-purchase-invoices'}
+            serverSide
+            page={invGrid.page}
+            pageSize={invGrid.size}
+            totalElements={invGrid.totalElements}
+            totalPages={invGrid.totalPages}
+            onPageChange={invGrid.setPage}
+            onPageSizeChange={invGrid.setSize}
+            searchValue={invGrid.search}
+            onSearchChange={invGrid.setSearch}
+            filterControls={
+              invoiceView === 'ACTIVE' && (
+                <TextField select size="small" label="Approval" value={invGrid.filters.status || ''} onChange={(e) => invGrid.setFilter('status', e.target.value)} sx={{ width: 155 }}>
+                  <MenuItem value="">All Active</MenuItem>
+                  <MenuItem value="PENDING_APPROVAL">PENDING_APPROVAL</MenuItem>
+                  <MenuItem value="APPROVED">APPROVED</MenuItem>
+                  <MenuItem value="POSTED">POSTED</MenuItem>
+                </TextField>
+              )
+            }
+            rightToolbar={
+              <ButtonGroup size="small" variant="outlined">
+                <Button
+                  variant={invoiceView === 'ACTIVE' ? 'contained' : 'outlined'}
+                  onClick={() => { setInvoiceView('ACTIVE'); invGrid.setFilter('cancelledOnly', false); invGrid.setFilter('status', ''); }}
+                >
+                  Active
+                </Button>
+                <Button
+                  color="error"
+                  variant={invoiceView === 'CANCELLED' ? 'contained' : 'outlined'}
+                  onClick={() => { setInvoiceView('CANCELLED'); invGrid.setFilter('cancelledOnly', true); invGrid.setFilter('status', ''); }}
+                >
+                  Cancelled
+                </Button>
+              </ButtonGroup>
+            }
+          />
+        </CardContent></Card>
       )}
 
-      {/* TAB 5: PURCHASE RETURNS */}
       {tab === 'RETURN' && (
-        <Card variant="outlined">
-          <CardContent>
-            <Typography variant="h6" gutterBottom>
-              Purchase Returns (Debit Notes)
-            </Typography>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Return No</TableCell>
-                  <TableCell>Date</TableCell>
-                  <TableCell>Invoice Ref</TableCell>
-                  <TableCell>Material</TableCell>
-                  <TableCell align="right">Qty Returned</TableCell>
-                  <TableCell align="right">Debit Amount (₹)</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {returns.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} align="center">No purchase returns recorded</TableCell>
-                  </TableRow>
-                ) : (
-                  returns.map((ret) => (
-                    <TableRow key={ret.id}>
-                      <TableCell sx={{ fontWeight: 600 }}>{ret.returnNo}</TableCell>
-                      <TableCell>{ret.returnDate}</TableCell>
-                      <TableCell>{ret.purchaseInvoice?.invoiceNo}</TableCell>
-                      <TableCell>{ret.material?.name}</TableCell>
-                      <TableCell align="right">{ret.quantity}</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 600 }}>
-                        ₹{Number(ret.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+        <Card variant="outlined"><CardContent>
+          <ErpDataGrid
+            title="Purchase Returns (Debit Notes)"
+            rowData={prtGrid.rows}
+            columnDefs={prtCols}
+            exportFileName="purchase-returns"
+            serverSide
+            page={prtGrid.page}
+            pageSize={prtGrid.size}
+            totalElements={prtGrid.totalElements}
+            totalPages={prtGrid.totalPages}
+            onPageChange={prtGrid.setPage}
+            onPageSizeChange={prtGrid.setSize}
+            searchValue={prtGrid.search}
+            onSearchChange={prtGrid.setSearch}
+          />
+        </CardContent></Card>
       )}
 
-      {/* --- DIALOG 1: EDIT REQUISITION --- */}
+      {/* DIALOGS */}
+      <Dialog open={weighbridgeOpen} onClose={() => setWeighbridgeOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Weighbridge Gross & Tare Receipt ({weighbridgeData.poNo})</DialogTitle>
+        <DialogContent>
+          <Box display="flex" flexDirection="column" gap={2} pt={1}>
+            <Alert severity="info">Supplier: <strong>{weighbridgeData.supplierName}</strong> | Ordered: <strong>{weighbridgeData.materialName} ({weighbridgeData.orderedQty} Kg @ ₹{weighbridgeData.rate})</strong></Alert>
+            <TextField label="Truck / Vehicle Number" value={weighbridgeData.truckNumber} onChange={(e) => setWeighbridgeData({ ...weighbridgeData, truckNumber: e.target.value })} fullWidth />
+            <Box display="flex" gap={2}>
+              <TextField label="Gross Weight (Kg)" type="number" value={weighbridgeData.grossWeight} onChange={(e) => handleGrossOrTareChange(e.target.value, weighbridgeData.tareWeight)} sx={{ flex: 1 }} />
+              <TextField label="Tare Weight (Kg)" type="number" value={weighbridgeData.tareWeight} onChange={(e) => handleGrossOrTareChange(weighbridgeData.grossWeight, e.target.value)} sx={{ flex: 1 }} />
+            </Box>
+            <Box display="flex" gap={2}>
+              <TextField label="Net Weight (Kg)" type="number" value={weighbridgeData.netWeight} onChange={(e) => setWeighbridgeData({ ...weighbridgeData, netWeight: e.target.value })} sx={{ flex: 1 }} helperText="Net = Gross - Tare" />
+              <TextField label="Bags Count" type="number" value={weighbridgeData.bagCount} onChange={(e) => setWeighbridgeData({ ...weighbridgeData, bagCount: e.target.value })} sx={{ flex: 1 }} />
+            </Box>
+            <TextField label="Remarks / Silo Pit" value={weighbridgeData.remarks} onChange={(e) => setWeighbridgeData({ ...weighbridgeData, remarks: e.target.value })} fullWidth />
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setWeighbridgeOpen(false)}>Cancel</Button>
+          <Button variant="contained" onClick={handleExecuteReceiveWeighbridge}>Generate GRN</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={returnDialogOpen} onClose={() => setReturnDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>{returnData.isEdit ? 'Edit Purchase Return' : 'Create Purchase Return'}</DialogTitle>
+        <DialogContent>
+          <Box display="flex" flexDirection="column" gap={2} pt={1}>
+            <Alert severity="info">Material: <strong>{returnData.materialName}</strong> @ ₹{returnData.rate}/Kg</Alert>
+            <TextField label="Quantity to Return" type="number" value={returnData.quantity} onChange={(e) => setReturnData({ ...returnData, quantity: e.target.value })} fullWidth />
+            <TextField label="Reason" value={returnData.reason} onChange={(e) => setReturnData({ ...returnData, reason: e.target.value })} fullWidth multiline rows={2} />
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setReturnDialogOpen(false)}>Cancel</Button>
+          <Button variant="contained" color="secondary" onClick={handleSaveReturn}>{returnData.isEdit ? 'Update Return' : 'Create Return'}</Button>
+        </DialogActions>
+      </Dialog>
+
       <Dialog open={prEditOpen} onClose={() => setPrEditOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Edit Purchase Requisition: {prEditData.reqNo}</DialogTitle>
+        <DialogTitle>Edit Requisition: {prEditData.reqNo}</DialogTitle>
         <DialogContent>
           <Box display="flex" flexDirection="column" gap={2} pt={1}>
-            <TextField
-              select
-              label="Raw Material"
-              value={prEditData.materialId}
-              onChange={(e) => setPrEditData({ ...prEditData, materialId: e.target.value })}
-              fullWidth
-            >
-              {materials.map((m) => (
-                <MenuItem key={m.id} value={m.id}>
-                  {m.name} ({m.code})
-                </MenuItem>
-              ))}
+            <TextField select label="Raw Material" value={prEditData.materialId} onChange={(e) => setPrEditData({ ...prEditData, materialId: e.target.value })} fullWidth>
+              {materials.map((m) => (<MenuItem key={m.id} value={m.id}>{m.name} ({m.code})</MenuItem>))}
             </TextField>
-            <TextField
-              label="Required Quantity"
-              type="number"
-              value={prEditData.quantity}
-              onChange={(e) => setPrEditData({ ...prEditData, quantity: e.target.value })}
-              fullWidth
-            />
-            <TextField
-              label="Requirement Note / Purpose"
-              multiline
-              rows={2}
-              value={prEditData.note}
-              onChange={(e) => setPrEditData({ ...prEditData, note: e.target.value })}
-              fullWidth
-            />
+            <TextField label="Quantity" type="number" value={prEditData.quantity} onChange={(e) => setPrEditData({ ...prEditData, quantity: e.target.value })} fullWidth />
+            <TextField label="Note" multiline rows={2} value={prEditData.note} onChange={(e) => setPrEditData({ ...prEditData, note: e.target.value })} fullWidth />
           </Box>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setPrEditOpen(false)}>Cancel</Button>
-          <Button variant="contained" onClick={handleSavePrEdit}>Save Changes</Button>
-        </DialogActions>
+        <DialogActions><Button onClick={() => setPrEditOpen(false)}>Cancel</Button><Button variant="contained" onClick={handleSavePrEdit}>Save</Button></DialogActions>
       </Dialog>
 
-      {/* --- DIALOG 2: CONVERT REQUISITION TO PO --- */}
       <Dialog open={prConvertOpen} onClose={() => setPrConvertOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Convert PR to Purchase Order</DialogTitle>
+        <DialogTitle>Convert PR to PO</DialogTitle>
         <DialogContent>
           <Box display="flex" flexDirection="column" gap={2} pt={1}>
-            <Alert severity="info">
-              Converting Requisition <strong>{prConvertData.pr?.reqNo}</strong> ({prConvertData.pr?.material?.name} - {prConvertData.pr?.quantity} units)
-            </Alert>
-            <TextField
-              select
-              label="Select Supplier / Mandi Trader"
-              value={prConvertData.supplierId}
-              onChange={(e) => setPrConvertData({ ...prConvertData, supplierId: e.target.value })}
-              fullWidth
-            >
-              {suppliers.map((s) => (
-                <MenuItem key={s.id} value={s.id}>
-                  {s.name}
-                </MenuItem>
-              ))}
+            <TextField select label="Supplier" value={prConvertData.supplierId} onChange={(e) => setPrConvertData({ ...prConvertData, supplierId: e.target.value })} fullWidth>
+              {suppliers.map((s) => (<MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>))}
             </TextField>
-            <TextField
-              label="Negotiated Rate (₹ per unit)"
-              type="number"
-              value={prConvertData.rate}
-              onChange={(e) => setPrConvertData({ ...prConvertData, rate: e.target.value })}
-              fullWidth
-            />
-            {prConvertData.rate && (
-              <Typography variant="body2" color="text.secondary">
-                Estimated Total: ₹{(Number(prConvertData.pr?.quantity || 0) * Number(prConvertData.rate)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-              </Typography>
-            )}
+            <TextField label="Rate (₹)" type="number" value={prConvertData.rate} onChange={(e) => setPrConvertData({ ...prConvertData, rate: e.target.value })} fullWidth />
           </Box>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setPrConvertOpen(false)}>Cancel</Button>
-          <Button variant="contained" color="primary" onClick={handleExecutePrConvert}>
-            Generate Purchase Order
-          </Button>
-        </DialogActions>
+        <DialogActions><Button onClick={() => setPrConvertOpen(false)}>Cancel</Button><Button variant="contained" onClick={handleExecutePrConvert}>Generate PO</Button></DialogActions>
       </Dialog>
 
-      {/* --- DIALOG 3: EDIT PURCHASE ORDER --- */}
       <Dialog open={poEditOpen} onClose={() => setPoEditOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Edit Purchase Order: {poEditData.poNo}</DialogTitle>
+        <DialogTitle>Edit PO: {poEditData.poNo}</DialogTitle>
         <DialogContent>
           <Box display="flex" flexDirection="column" gap={2} pt={1}>
-            <TextField
-              select
-              label="Supplier / Mandi Trader"
-              value={poEditData.partyId}
-              onChange={(e) => setPoEditData({ ...poEditData, partyId: e.target.value })}
-              fullWidth
-            >
-              {suppliers.map((s) => (
-                <MenuItem key={s.id} value={s.id}>
-                  {s.name}
-                </MenuItem>
-              ))}
+            <TextField select label="Supplier" value={poEditData.partyId} onChange={(e) => setPoEditData({ ...poEditData, partyId: e.target.value })} fullWidth>
+              {suppliers.map((s) => (<MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>))}
             </TextField>
-            <TextField
-              select
-              label="Material"
-              value={poEditData.materialId}
-              onChange={(e) => setPoEditData({ ...poEditData, materialId: e.target.value })}
-              fullWidth
-            >
-              {materials.map((m) => (
-                <MenuItem key={m.id} value={m.id}>
-                  {m.name} ({m.code})
-                </MenuItem>
-              ))}
+            <TextField select label="Material" value={poEditData.materialId} onChange={(e) => setPoEditData({ ...poEditData, materialId: e.target.value })} fullWidth>
+              {materials.map((m) => (<MenuItem key={m.id} value={m.id}>{m.name} ({m.code})</MenuItem>))}
             </TextField>
-            <TextField
-              label="Order Quantity"
-              type="number"
-              value={poEditData.quantity}
-              onChange={(e) => setPoEditData({ ...poEditData, quantity: e.target.value })}
-              fullWidth
-            />
-            <TextField
-              label="Purchase Rate (₹)"
-              type="number"
-              value={poEditData.rate}
-              onChange={(e) => setPoEditData({ ...poEditData, rate: e.target.value })}
-              fullWidth
-            />
-            {poEditData.quantity && poEditData.rate && (
-              <Typography variant="body2" color="text.secondary">
-                Updated Total Amount: ₹{(Number(poEditData.quantity) * Number(poEditData.rate)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-              </Typography>
-            )}
+            <TextField label="Quantity" type="number" value={poEditData.quantity} onChange={(e) => setPoEditData({ ...poEditData, quantity: e.target.value })} fullWidth />
+            <TextField label="Rate (₹)" type="number" value={poEditData.rate} onChange={(e) => setPoEditData({ ...poEditData, rate: e.target.value })} fullWidth />
           </Box>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setPoEditOpen(false)}>Cancel</Button>
-          <Button variant="contained" onClick={handleSavePoEdit}>Save Changes</Button>
-        </DialogActions>
+        <DialogActions><Button onClick={() => setPoEditOpen(false)}>Cancel</Button><Button variant="contained" onClick={handleSavePoEdit}>Save</Button></DialogActions>
       </Dialog>
 
-      {/* --- DIALOG 4: EDIT GRN LINES --- */}
       <Dialog open={grnEditOpen} onClose={() => setGrnEditOpen(false)} maxWidth="md" fullWidth>
-        <DialogTitle>Edit Goods Receipt Note: {grnEditData.grnNo}</DialogTitle>
+        <DialogTitle>Edit GRN: {grnEditData.grnNo}</DialogTitle>
         <DialogContent>
           <Box display="flex" flexDirection="column" gap={2} pt={1}>
-            <Alert severity="info">
-              Adjust received quantity or billing rate according to weighbridge slip before QC approval.
-            </Alert>
+            <Box display="flex" gap={2}>
+              <TextField label="Truck No" value={grnEditData.truckNumber} onChange={(e) => setGrnEditData({ ...grnEditData, truckNumber: e.target.value })} sx={{ flex: 1 }} />
+              <TextField label="Bags" type="number" value={grnEditData.bagCount} onChange={(e) => setGrnEditData({ ...grnEditData, bagCount: e.target.value })} sx={{ flex: 1 }} />
+            </Box>
+            <Box display="flex" gap={2}>
+              <TextField label="Gross Wt" type="number" value={grnEditData.grossWeight} onChange={(e) => setGrnEditData({ ...grnEditData, grossWeight: e.target.value })} sx={{ flex: 1 }} />
+              <TextField label="Tare Wt" type="number" value={grnEditData.tareWeight} onChange={(e) => setGrnEditData({ ...grnEditData, tareWeight: e.target.value })} sx={{ flex: 1 }} />
+              <TextField label="Net Wt" type="number" value={grnEditData.netWeight} onChange={(e) => setGrnEditData({ ...grnEditData, netWeight: e.target.value })} sx={{ flex: 1 }} />
+            </Box>
+            <Divider />
             {grnEditData.lines.map((line, idx) => (
-              <Box key={idx} display="flex" gap={2} alignItems="center">
-                <TextField
-                  label="Material"
-                  value={line.materialName || ''}
-                  disabled
-                  sx={{ flex: 2 }}
-                />
-                <TextField
-                  label="Received Qty"
-                  type="number"
-                  value={line.quantity}
-                  onChange={(e) => handleGrnLineChange(idx, 'quantity', e.target.value)}
-                  sx={{ flex: 1 }}
-                />
-                <TextField
-                  label="Rate (₹)"
-                  type="number"
-                  value={line.rate}
-                  onChange={(e) => handleGrnLineChange(idx, 'rate', e.target.value)}
-                  sx={{ flex: 1 }}
-                />
+              <Box key={idx} display="flex" gap={2}>
+                <TextField label="Material" value={line.materialName || ''} disabled sx={{ flex: 2 }} />
+                <TextField label="Qty" type="number" value={line.quantity} onChange={(e) => handleGrnLineChange(idx, 'quantity', e.target.value)} sx={{ flex: 1 }} />
+                <TextField label="Rate (₹)" type="number" value={line.rate} onChange={(e) => handleGrnLineChange(idx, 'rate', e.target.value)} sx={{ flex: 1 }} />
               </Box>
             ))}
           </Box>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setGrnEditOpen(false)}>Cancel</Button>
-          <Button variant="contained" onClick={handleSaveGrnEdit}>Save GRN</Button>
-        </DialogActions>
+        <DialogActions><Button onClick={() => setGrnEditOpen(false)}>Cancel</Button><Button variant="contained" onClick={handleSaveGrnEdit}>Save</Button></DialogActions>
       </Dialog>
 
-      {/* --- DIALOG 5: CONFIRM DELETE --- */}
       <Dialog open={deleteConfirm.open} onClose={() => setDeleteConfirm({ ...deleteConfirm, open: false })}>
         <DialogTitle sx={{ color: 'error.main' }}>Confirm Deletion</DialogTitle>
         <DialogContent>
-          <Typography gutterBottom>
-            Are you sure you want to delete <strong>{deleteConfirm.code}</strong>?
-          </Typography>
-          {deleteConfirm.warning && (
-            <Alert severity="warning" sx={{ mt: 1 }}>
-              {deleteConfirm.warning}
-            </Alert>
-          )}
+          <Typography>Are you sure you want to delete <strong>{deleteConfirm.code}</strong>?</Typography>
+          {deleteConfirm.warning && <Alert severity="warning" sx={{ mt: 1 }}>{deleteConfirm.warning}</Alert>}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDeleteConfirm({ ...deleteConfirm, open: false })}>Cancel</Button>
-          <Button variant="contained" color="error" onClick={handleExecuteDelete}>
-            Delete Permanently
-          </Button>
+          <Button variant="contained" color="error" onClick={handleExecuteDelete}>Delete</Button>
         </DialogActions>
       </Dialog>
     </Box>

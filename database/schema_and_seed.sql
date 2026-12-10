@@ -22,7 +22,8 @@ CREATE TABLE units (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     code VARCHAR(20) NOT NULL UNIQUE,
     name VARCHAR(50) NOT NULL,
-    active BOOLEAN NOT NULL DEFAULT TRUE
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    INDEX idx_unit_active_name (active, name)
 );
 
 CREATE TABLE categories (
@@ -30,7 +31,8 @@ CREATE TABLE categories (
     code VARCHAR(30) NOT NULL UNIQUE,
     name VARCHAR(100) NOT NULL,
     description VARCHAR(255),
-    active BOOLEAN NOT NULL DEFAULT TRUE
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    INDEX idx_cat_active_name (active, name)
 );
 
 CREATE TABLE warehouses (
@@ -50,7 +52,9 @@ CREATE TABLE materials (
     unit_name VARCHAR(30),
     hsn_code VARCHAR(20),
     standard_rate DECIMAL(15,2) DEFAULT 0.00,
-    active BOOLEAN NOT NULL DEFAULT TRUE
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    INDEX idx_mat_active_name (active, name),
+    INDEX idx_mat_category (category)
 );
 
 CREATE TABLE parties (
@@ -69,7 +73,9 @@ CREATE TABLE parties (
     payment_terms VARCHAR(30),
     credit_limit DECIMAL(15,2) DEFAULT 0.00,
     active BOOLEAN NOT NULL DEFAULT TRUE,
-    UNIQUE KEY uk_party_type_code (party_type, code)
+    UNIQUE KEY uk_party_type_code (party_type, code),
+    INDEX idx_party_type_active (party_type, active),
+    INDEX idx_party_type_name (party_type, name)
 );
 
 CREATE TABLE doc_sequences (
@@ -97,7 +103,9 @@ CREATE TABLE purchase_requisitions (
     quantity DECIMAL(15,3) NOT NULL,
     note VARCHAR(255),
     status ENUM('DRAFT', 'APPROVED', 'CONVERTED', 'CANCELLED') NOT NULL DEFAULT 'DRAFT',
-    CONSTRAINT fk_pr_mat FOREIGN KEY (material_id) REFERENCES materials(id)
+    CONSTRAINT fk_pr_mat FOREIGN KEY (material_id) REFERENCES materials(id),
+    INDEX idx_pr_status_date (status, req_date),
+    INDEX idx_pr_material (material_id)
 );
 
 CREATE TABLE purchase_orders (
@@ -106,7 +114,9 @@ CREATE TABLE purchase_orders (
     supplier_id BIGINT NOT NULL,
     order_date DATE NOT NULL,
     status ENUM('DRAFT', 'APPROVED', 'RECEIVED', 'CANCELLED') NOT NULL DEFAULT 'DRAFT',
-    CONSTRAINT fk_po_sup FOREIGN KEY (supplier_id) REFERENCES parties(id)
+    CONSTRAINT fk_po_sup FOREIGN KEY (supplier_id) REFERENCES parties(id),
+    INDEX idx_po_status_date (status, order_date),
+    INDEX idx_po_supplier_status (supplier_id, status)
 );
 
 CREATE TABLE purchase_order_lines (
@@ -116,7 +126,9 @@ CREATE TABLE purchase_order_lines (
     quantity DECIMAL(15,3) NOT NULL,
     rate DECIMAL(15,2) NOT NULL,
     CONSTRAINT fk_pol_po FOREIGN KEY (po_id) REFERENCES purchase_orders(id) ON DELETE CASCADE,
-    CONSTRAINT fk_pol_mat FOREIGN KEY (material_id) REFERENCES materials(id)
+    CONSTRAINT fk_pol_mat FOREIGN KEY (material_id) REFERENCES materials(id),
+    INDEX idx_pol_po (po_id),
+    INDEX idx_pol_material (material_id)
 );
 
 CREATE TABLE goods_receipts (
@@ -124,8 +136,17 @@ CREATE TABLE goods_receipts (
     grn_no VARCHAR(30) NOT NULL UNIQUE,
     po_id BIGINT NOT NULL,
     receipt_date DATE NOT NULL,
+    truck_number VARCHAR(30),
+    gross_weight DECIMAL(15,3),
+    tare_weight DECIMAL(15,3),
+    net_weight DECIMAL(15,3),
+    bag_count INT,
+    remarks VARCHAR(255),
     status ENUM('QC_PENDING', 'ACCEPTED', 'REJECTED', 'INVOICED') NOT NULL DEFAULT 'QC_PENDING',
-    CONSTRAINT fk_grn_po FOREIGN KEY (po_id) REFERENCES purchase_orders(id)
+    CONSTRAINT fk_grn_po FOREIGN KEY (po_id) REFERENCES purchase_orders(id),
+    INDEX idx_grn_status_date (status, receipt_date),
+    INDEX idx_grn_po (po_id),
+    INDEX idx_grn_truck (truck_number)
 );
 
 CREATE TABLE goods_receipt_lines (
@@ -135,7 +156,9 @@ CREATE TABLE goods_receipt_lines (
     quantity DECIMAL(15,3) NOT NULL,
     rate DECIMAL(15,2) NOT NULL,
     CONSTRAINT fk_grnl_grn FOREIGN KEY (grn_id) REFERENCES goods_receipts(id) ON DELETE CASCADE,
-    CONSTRAINT fk_grnl_mat FOREIGN KEY (material_id) REFERENCES materials(id)
+    CONSTRAINT fk_grnl_mat FOREIGN KEY (material_id) REFERENCES materials(id),
+    INDEX idx_grnl_grn (grn_id),
+    INDEX idx_grnl_material (material_id)
 );
 
 CREATE TABLE purchase_invoices (
@@ -145,9 +168,18 @@ CREATE TABLE purchase_invoices (
     grn_id BIGINT NOT NULL,
     invoice_date DATE NOT NULL,
     total_amount DECIMAL(15,2) NOT NULL,
-    status ENUM('POSTED', 'CANCELLED') NOT NULL DEFAULT 'POSTED',
+    paid_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+    payment_status ENUM('UNPAID', 'PARTIALLY_PAID', 'PAID') NOT NULL DEFAULT 'UNPAID',
+    payment_date DATE,
+    payment_mode VARCHAR(30),
+    payment_ref VARCHAR(100),
+    status ENUM('PENDING_APPROVAL', 'APPROVED', 'POSTED', 'CANCELLED') NOT NULL DEFAULT 'PENDING_APPROVAL',
     CONSTRAINT fk_pi_sup FOREIGN KEY (supplier_id) REFERENCES parties(id),
-    CONSTRAINT fk_pi_grn FOREIGN KEY (grn_id) REFERENCES goods_receipts(id)
+    CONSTRAINT fk_pi_grn FOREIGN KEY (grn_id) REFERENCES goods_receipts(id),
+    INDEX idx_pi_status_payment (status, payment_status),
+    INDEX idx_pi_supplier_payment (supplier_id, payment_status),
+    INDEX idx_pi_grn (grn_id),
+    INDEX idx_pi_date (invoice_date)
 );
 
 CREATE TABLE purchase_returns (
@@ -158,8 +190,12 @@ CREATE TABLE purchase_returns (
     quantity DECIMAL(15,3) NOT NULL,
     amount DECIMAL(15,2) NOT NULL,
     return_date DATE NOT NULL,
+    reason VARCHAR(255),
     CONSTRAINT fk_prt_pi FOREIGN KEY (invoice_id) REFERENCES purchase_invoices(id),
-    CONSTRAINT fk_prt_mat FOREIGN KEY (material_id) REFERENCES materials(id)
+    CONSTRAINT fk_prt_mat FOREIGN KEY (material_id) REFERENCES materials(id),
+    INDEX idx_prt_invoice (invoice_id),
+    INDEX idx_prt_material (material_id),
+    INDEX idx_prt_date (return_date)
 );
 
 CREATE TABLE sales_orders (
@@ -167,8 +203,18 @@ CREATE TABLE sales_orders (
     so_no VARCHAR(30) NOT NULL UNIQUE,
     customer_id BIGINT NOT NULL,
     order_date DATE NOT NULL,
+    customer_po_no VARCHAR(50),
+    expected_delivery_date DATE,
+    payment_terms VARCHAR(50),
+    place_of_supply VARCHAR(80),
+    shipping_address VARCHAR(255),
+    broker_name VARCHAR(100),
+    freight_terms VARCHAR(50),
+    remarks VARCHAR(255),
     status ENUM('DRAFT', 'APPROVED', 'DELIVERED', 'CANCELLED') NOT NULL DEFAULT 'DRAFT',
-    CONSTRAINT fk_so_cus FOREIGN KEY (customer_id) REFERENCES parties(id)
+    CONSTRAINT fk_so_cus FOREIGN KEY (customer_id) REFERENCES parties(id),
+    INDEX idx_so_status_date (status, order_date),
+    INDEX idx_so_customer_status (customer_id, status)
 );
 
 CREATE TABLE sales_order_lines (
@@ -177,8 +223,14 @@ CREATE TABLE sales_order_lines (
     material_id BIGINT NOT NULL,
     quantity DECIMAL(15,3) NOT NULL,
     rate DECIMAL(15,2) NOT NULL,
+    bag_count INT,
+    packaging_type VARCHAR(50),
+    discount_percent DECIMAL(5,2) DEFAULT 0.00,
+    gst_rate DECIMAL(5,2) DEFAULT 0.00,
     CONSTRAINT fk_sol_so FOREIGN KEY (so_id) REFERENCES sales_orders(id) ON DELETE CASCADE,
-    CONSTRAINT fk_sol_mat FOREIGN KEY (material_id) REFERENCES materials(id)
+    CONSTRAINT fk_sol_mat FOREIGN KEY (material_id) REFERENCES materials(id),
+    INDEX idx_sol_so (so_id),
+    INDEX idx_sol_material (material_id)
 );
 
 CREATE TABLE delivery_challans (
@@ -186,8 +238,23 @@ CREATE TABLE delivery_challans (
     dc_no VARCHAR(30) NOT NULL UNIQUE,
     so_id BIGINT NOT NULL,
     delivery_date DATE NOT NULL,
+    vehicle_number VARCHAR(30),
+    driver_name VARCHAR(100),
+    driver_phone VARCHAR(25),
+    transporter_name VARCHAR(100),
+    lr_number VARCHAR(50),
+    eway_bill_no VARCHAR(30),
+    gross_weight DECIMAL(15,3),
+    tare_weight DECIMAL(15,3),
+    net_weight DECIMAL(15,3),
+    bag_count INT,
+    warehouse_name VARCHAR(100),
+    remarks VARCHAR(255),
     status ENUM('DELIVERED', 'INVOICED') NOT NULL DEFAULT 'DELIVERED',
-    CONSTRAINT fk_dc_so FOREIGN KEY (so_id) REFERENCES sales_orders(id)
+    CONSTRAINT fk_dc_so FOREIGN KEY (so_id) REFERENCES sales_orders(id),
+    INDEX idx_dc_status_date (status, delivery_date),
+    INDEX idx_dc_so (so_id),
+    INDEX idx_dc_vehicle (vehicle_number)
 );
 
 CREATE TABLE delivery_challan_lines (
@@ -196,8 +263,14 @@ CREATE TABLE delivery_challan_lines (
     material_id BIGINT NOT NULL,
     quantity DECIMAL(15,3) NOT NULL,
     rate DECIMAL(15,2) NOT NULL,
+    bag_count INT,
+    packaging_type VARCHAR(50),
+    discount_percent DECIMAL(5,2) DEFAULT 0.00,
+    gst_rate DECIMAL(5,2) DEFAULT 0.00,
     CONSTRAINT fk_dcl_dc FOREIGN KEY (dc_id) REFERENCES delivery_challans(id) ON DELETE CASCADE,
-    CONSTRAINT fk_dcl_mat FOREIGN KEY (material_id) REFERENCES materials(id)
+    CONSTRAINT fk_dcl_mat FOREIGN KEY (material_id) REFERENCES materials(id),
+    INDEX idx_dcl_dc (dc_id),
+    INDEX idx_dcl_material (material_id)
 );
 
 CREATE TABLE sales_invoices (
@@ -206,10 +279,33 @@ CREATE TABLE sales_invoices (
     customer_id BIGINT NOT NULL,
     dc_id BIGINT NOT NULL,
     invoice_date DATE NOT NULL,
+    due_date DATE,
+    customer_gstin VARCHAR(20),
+    place_of_supply VARCHAR(80),
+    supply_type VARCHAR(20),
+    eway_bill_no VARCHAR(30),
+    vehicle_number VARCHAR(30),
+    taxable_amount DECIMAL(15,2) DEFAULT 0.00,
+    discount_amount DECIMAL(15,2) DEFAULT 0.00,
+    cgst_amount DECIMAL(15,2) DEFAULT 0.00,
+    sgst_amount DECIMAL(15,2) DEFAULT 0.00,
+    igst_amount DECIMAL(15,2) DEFAULT 0.00,
+    total_gst_amount DECIMAL(15,2) DEFAULT 0.00,
+    freight_charges DECIMAL(15,2) DEFAULT 0.00,
+    round_off DECIMAL(15,2) DEFAULT 0.00,
     total_amount DECIMAL(15,2) NOT NULL,
+    paid_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+    payment_status ENUM('UNPAID', 'PARTIALLY_PAID', 'PAID') NOT NULL DEFAULT 'UNPAID',
+    payment_date DATE,
+    payment_mode VARCHAR(30),
+    payment_ref VARCHAR(100),
     status ENUM('POSTED', 'CANCELLED') NOT NULL DEFAULT 'POSTED',
     CONSTRAINT fk_si_cus FOREIGN KEY (customer_id) REFERENCES parties(id),
-    CONSTRAINT fk_si_dc FOREIGN KEY (dc_id) REFERENCES delivery_challans(id)
+    CONSTRAINT fk_si_dc FOREIGN KEY (dc_id) REFERENCES delivery_challans(id),
+    INDEX idx_si_status_payment (status, payment_status),
+    INDEX idx_si_customer_payment (customer_id, payment_status),
+    INDEX idx_si_dc (dc_id),
+    INDEX idx_si_date (invoice_date)
 );
 
 CREATE TABLE sales_returns (
@@ -220,8 +316,12 @@ CREATE TABLE sales_returns (
     quantity DECIMAL(15,3) NOT NULL,
     amount DECIMAL(15,2) NOT NULL,
     return_date DATE NOT NULL,
+    reason VARCHAR(255),
     CONSTRAINT fk_srt_si FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id),
-    CONSTRAINT fk_srt_mat FOREIGN KEY (material_id) REFERENCES materials(id)
+    CONSTRAINT fk_srt_mat FOREIGN KEY (material_id) REFERENCES materials(id),
+    INDEX idx_srt_invoice (invoice_id),
+    INDEX idx_srt_material (material_id),
+    INDEX idx_srt_date (return_date)
 );
 
 CREATE TABLE stock_ledger (
@@ -229,8 +329,16 @@ CREATE TABLE stock_ledger (
     material_id BIGINT NOT NULL,
     quantity_delta DECIMAL(15,3) NOT NULL,
     reference_no VARCHAR(40) NOT NULL,
+    transaction_type VARCHAR(30),
+    party_name VARCHAR(150),
+    warehouse_name VARCHAR(100),
+    vehicle_number VARCHAR(30),
+    remarks VARCHAR(255),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT fk_stk_mat FOREIGN KEY (material_id) REFERENCES materials(id)
+    CONSTRAINT fk_stk_mat FOREIGN KEY (material_id) REFERENCES materials(id),
+    INDEX idx_stk_material_qty (material_id, quantity_delta),
+    INDEX idx_stk_ref (reference_no),
+    INDEX idx_stk_type_date (transaction_type, created_at)
 );
 
 CREATE TABLE production_orders (
@@ -241,7 +349,8 @@ CREATE TABLE production_orders (
     rice_qty DECIMAL(15,3) NOT NULL DEFAULT 0,
     bran_qty DECIMAL(15,3) NOT NULL DEFAULT 0,
     husk_qty DECIMAL(15,3) NOT NULL DEFAULT 0,
-    status ENUM('DONE', 'CANCELLED') NOT NULL DEFAULT 'DONE'
+    status ENUM('DONE', 'CANCELLED') NOT NULL DEFAULT 'DONE',
+    INDEX idx_prd_status_date (status, prod_date)
 );
 
 CREATE TABLE chart_of_accounts (
@@ -256,10 +365,13 @@ CREATE TABLE vouchers (
     voucher_type ENUM('PAYMENT', 'RECEIPT') NOT NULL,
     party_id BIGINT NOT NULL,
     amount DECIMAL(15,2) NOT NULL,
-    payment_mode ENUM('CASH', 'BANK') NOT NULL,
+    payment_mode ENUM('CASH', 'BANK', 'CHEQUE', 'UPI') NOT NULL,
     voucher_date DATE NOT NULL,
     status ENUM('POSTED', 'CANCELLED') NOT NULL DEFAULT 'POSTED',
-    CONSTRAINT fk_vch_party FOREIGN KEY (party_id) REFERENCES parties(id)
+    CONSTRAINT fk_vch_party FOREIGN KEY (party_id) REFERENCES parties(id),
+    INDEX idx_vch_party_status (party_id, status),
+    INDEX idx_vch_type_status_date (voucher_type, status, voucher_date),
+    INDEX idx_vch_date (voucher_date)
 );
 
 CREATE TABLE journal_entries (
@@ -268,7 +380,10 @@ CREATE TABLE journal_entries (
     source_type VARCHAR(20) NOT NULL,
     source_id BIGINT NOT NULL,
     status ENUM('POSTED', 'REVERSED', 'REVERSAL') NOT NULL DEFAULT 'POSTED',
-    entry_date DATE NOT NULL
+    entry_date DATE NOT NULL,
+    INDEX idx_je_source_status (source_type, source_id, status),
+    INDEX idx_je_status_date (status, entry_date),
+    INDEX idx_je_date (entry_date)
 );
 
 CREATE TABLE journal_entry_lines (
@@ -280,7 +395,9 @@ CREATE TABLE journal_entry_lines (
     party_type VARCHAR(10),
     party_id BIGINT,
     CONSTRAINT fk_jel_je FOREIGN KEY (journal_id) REFERENCES journal_entries(id) ON DELETE CASCADE,
-    CONSTRAINT fk_jel_acc FOREIGN KEY (account_code) REFERENCES chart_of_accounts(code)
+    CONSTRAINT fk_jel_acc FOREIGN KEY (account_code) REFERENCES chart_of_accounts(code),
+    INDEX idx_jel_account (account_code),
+    INDEX idx_jel_party (party_type, party_id)
 );
 
 CREATE TABLE report_definitions (
@@ -302,7 +419,9 @@ CREATE TABLE audit_logs (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     event_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     username VARCHAR(50) NOT NULL,
-    action_desc VARCHAR(255) NOT NULL
+    action_desc VARCHAR(255) NOT NULL,
+    INDEX idx_audit_user_time (username, event_time),
+    INDEX idx_audit_time (event_time)
 );
 
 INSERT INTO roles (name, permissions) VALUES
@@ -345,6 +464,7 @@ INSERT INTO chart_of_accounts (code, name, account_type) VALUES
 (1200, 'Accounts Receivable', 'ASSET'),
 (1300, 'Inventory', 'ASSET'),
 (2000, 'Accounts Payable', 'LIABILITY'),
+(2100, 'Output GST Payable', 'LIABILITY'),
 (3000, 'Owner Equity', 'EQUITY'),
 (4000, 'Sales', 'INCOME'),
 (5000, 'Cost of Goods Sold', 'EXPENSE'),

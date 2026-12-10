@@ -4,7 +4,12 @@ import jakarta.persistence.*;
 import lombok.*;
 
 @Entity
-@Table(name = "categories")
+@Table(
+    name = "categories",
+    indexes = {
+        @Index(name = "idx_cat_active_name", columnList = "active, name")
+    }
+)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -28,4 +33,3 @@ public class Category {
     @Column(nullable = false)
     private Boolean active = true;
 }
-

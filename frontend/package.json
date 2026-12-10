@@ -13,6 +13,8 @@
     "@emotion/styled": "^11.13.0",
     "@mui/icons-material": "^6.1.1",
     "@mui/material": "^6.1.1",
+    "ag-grid-community": "^36.3.0",
+    "ag-grid-react": "^36.3.0",
     "axios": "^1.7.7",
     "formik": "^2.4.6",
     "node": "^27.0.0-alpha.0.1.0",

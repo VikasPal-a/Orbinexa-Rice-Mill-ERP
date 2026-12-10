@@ -6,15 +6,12 @@ import {
   Card,
   CardContent,
   Typography,
-  Table,
-  TableHead,
-  TableRow,
-  TableCell,
-  TableBody,
   Alert,
   Chip,
   Stack,
-  Divider
+  Divider,
+  TextField,
+  MenuItem
 } from '@mui/material';
 import BusinessIcon from '@mui/icons-material/Business';
 import PeopleIcon from '@mui/icons-material/People';
@@ -22,6 +19,7 @@ import GrainIcon from '@mui/icons-material/Grain';
 import CategoryIcon from '@mui/icons-material/Category';
 import StraightenIcon from '@mui/icons-material/Straighten';
 import { DynamicFormikForm } from '../components/DynamicFormikForm';
+import { ErpDataGrid } from '../components/ErpDataGrid';
 import { erpApi } from '../api/erpApi';
 
 const TABS = [
@@ -41,34 +39,49 @@ export const MastersPage = () => {
   const [msg, setMsg] = useState({ type: '', text: '' });
   const [loading, setLoading] = useState(false);
 
+  // Server-side pagination + search + filter state for Masters
+  const [page, setPage] = useState(0);
+  const [size, setSize] = useState(10);
+  const [search, setSearch] = useState('');
+  const [activeFilter, setActiveFilter] = useState('');
+  const [totalElements, setTotalElements] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
+      const params = {
+        page,
+        size,
+        search: search.trim() || undefined,
+        active: activeFilter === '' ? undefined : activeFilter === 'true'
+      };
+      let pagedRes;
       if (tab === 'SUPPLIER' || tab === 'CUSTOMER') {
-        const data = await erpApi.getParties(tab);
-        setRecords(data || []);
+        pagedRes = await erpApi.getPartiesPaged(tab, params);
       } else if (tab === 'MATERIAL') {
-        const [mats, cats, uoms] = await Promise.all([
-          erpApi.getMaterials(),
+        const [pagedMats, cats, uoms] = await Promise.all([
+          erpApi.getMaterialsPaged(params),
           erpApi.getCategories().catch(() => []),
           erpApi.getUnits().catch(() => [])
         ]);
-        setRecords(mats || []);
+        pagedRes = pagedMats;
         setCategories(cats || []);
         setUnits(uoms || []);
       } else if (tab === 'CATEGORY') {
-        const data = await erpApi.getCategories();
-        setRecords(data || []);
+        pagedRes = await erpApi.getCategoriesPaged(params);
       } else if (tab === 'UNIT') {
-        const data = await erpApi.getUnits();
-        setRecords(data || []);
+        pagedRes = await erpApi.getUnitsPaged(params);
       }
+      setRecords(pagedRes?.content || []);
+      setTotalElements(pagedRes?.totalElements ?? 0);
+      setTotalPages(pagedRes?.totalPages ?? 1);
     } catch (e) {
       setMsg({ type: 'error', text: e.message || 'Failed to load master records' });
     } finally {
       setLoading(false);
     }
-  }, [tab]);
+  }, [tab, page, size, search, activeFilter]);
 
   useEffect(() => {
     setEditing(null);
@@ -282,163 +295,168 @@ export const MastersPage = () => {
   };
 
   const renderTable = () => {
+    const serverProps = {
+      serverSide: true,
+      page,
+      pageSize: size,
+      totalElements,
+      totalPages,
+      onPageChange: setPage,
+      onPageSizeChange: (newSize) => { setSize(newSize); setPage(0); },
+      searchValue: search,
+      onSearchChange: (val) => { setSearch((prev) => { if (prev !== val) setPage(0); return val; }); },
+      filterControls: (
+        <TextField select size="small" label="Status" value={activeFilter} onChange={(e) => { setActiveFilter(e.target.value); setPage(0); }} sx={{ width: 120 }}>
+          <MenuItem value="">All</MenuItem>
+          <MenuItem value="true">Active</MenuItem>
+          <MenuItem value="false">Inactive</MenuItem>
+        </TextField>
+      )
+    };
     if (tab === 'UNIT') {
       return (
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell><strong>Unit Code</strong></TableCell>
-              <TableCell><strong>Unit Name</strong></TableCell>
-              <TableCell><strong>Status</strong></TableCell>
-              <TableCell align="right"><strong>Actions</strong></TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {records.length === 0 ? (
-              <TableRow><TableCell colSpan={4} align="center">No units defined yet.</TableCell></TableRow>
-            ) : (
-              records.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell><strong>{r.code}</strong></TableCell>
-                  <TableCell>{r.name}</TableCell>
-                  <TableCell>
-                    <Chip size="small" color={r.active ? 'success' : 'default'} label={r.active ? 'Active' : 'Inactive'} />
-                  </TableCell>
-                  <TableCell align="right">
-                    <Button size="small" onClick={() => setEditing(r)}>Edit</Button>
-                    <Button size="small" color={r.active ? 'warning' : 'primary'} onClick={() => handleToggle(r.id)}>
-                      {r.active ? 'Deactivate' : 'Activate'}
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+        <ErpDataGrid
+          {...serverProps}
+          rowData={records}
+          exportFileName="units"
+          columnDefs={[
+            { headerName: 'Unit Code', field: 'code', cellStyle: { fontWeight: 600 } },
+            { headerName: 'Unit Name', field: 'name' },
+            {
+              headerName: 'Status',
+              field: 'active',
+              maxWidth: 120,
+              cellRenderer: (p) => <Chip size="small" color={p.value ? 'success' : 'default'} label={p.value ? 'Active' : 'Inactive'} />
+            },
+            {
+              headerName: 'Actions',
+              sortable: false,
+              filter: false,
+              minWidth: 170,
+              cellRenderer: (p) => (
+                <Stack direction="row" spacing={1}>
+                  <Button size="small" onClick={() => setEditing(p.data)}>Edit</Button>
+                  <Button size="small" color={p.data.active ? 'warning' : 'primary'} onClick={() => handleToggle(p.data.id)}>
+                    {p.data.active ? 'Deactivate' : 'Activate'}
+                  </Button>
+                </Stack>
+              )
+            }
+          ]}
+        />
       );
     }
 
     if (tab === 'CATEGORY') {
       return (
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell><strong>Category Code</strong></TableCell>
-              <TableCell><strong>Category Name</strong></TableCell>
-              <TableCell><strong>Description</strong></TableCell>
-              <TableCell><strong>Status</strong></TableCell>
-              <TableCell align="right"><strong>Actions</strong></TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {records.length === 0 ? (
-              <TableRow><TableCell colSpan={5} align="center">No categories defined yet.</TableCell></TableRow>
-            ) : (
-              records.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell><strong>{r.code}</strong></TableCell>
-                  <TableCell>{r.name}</TableCell>
-                  <TableCell>{r.description || '—'}</TableCell>
-                  <TableCell>
-                    <Chip size="small" color={r.active ? 'success' : 'default'} label={r.active ? 'Active' : 'Inactive'} />
-                  </TableCell>
-                  <TableCell align="right">
-                    <Button size="small" onClick={() => setEditing(r)}>Edit</Button>
-                    <Button size="small" color={r.active ? 'warning' : 'primary'} onClick={() => handleToggle(r.id)}>
-                      {r.active ? 'Deactivate' : 'Activate'}
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+        <ErpDataGrid
+          {...serverProps}
+          rowData={records}
+          exportFileName="categories"
+          columnDefs={[
+            { headerName: 'Code', field: 'code', cellStyle: { fontWeight: 600 } },
+            { headerName: 'Category Name', field: 'name' },
+            { headerName: 'Description', valueGetter: (p) => p.data.description || '—', flex: 1.5 },
+            {
+              headerName: 'Status',
+              field: 'active',
+              maxWidth: 120,
+              cellRenderer: (p) => <Chip size="small" color={p.value ? 'success' : 'default'} label={p.value ? 'Active' : 'Inactive'} />
+            },
+            {
+              headerName: 'Actions',
+              sortable: false,
+              filter: false,
+              minWidth: 170,
+              cellRenderer: (p) => (
+                <Stack direction="row" spacing={1}>
+                  <Button size="small" onClick={() => setEditing(p.data)}>Edit</Button>
+                  <Button size="small" color={p.data.active ? 'warning' : 'primary'} onClick={() => handleToggle(p.data.id)}>
+                    {p.data.active ? 'Deactivate' : 'Activate'}
+                  </Button>
+                </Stack>
+              )
+            }
+          ]}
+        />
       );
     }
 
     if (tab === 'MATERIAL') {
       return (
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell><strong>Material Code</strong></TableCell>
-              <TableCell><strong>Material Name</strong></TableCell>
-              <TableCell><strong>Category</strong></TableCell>
-              <TableCell><strong>Unit</strong></TableCell>
-              <TableCell><strong>HSN Code</strong></TableCell>
-              <TableCell align="right"><strong>Std Rate (₹)</strong></TableCell>
-              <TableCell><strong>Status</strong></TableCell>
-              <TableCell align="right"><strong>Actions</strong></TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {records.length === 0 ? (
-              <TableRow><TableCell colSpan={8} align="center">No materials found.</TableCell></TableRow>
-            ) : (
-              records.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell><strong>{r.code}</strong></TableCell>
-                  <TableCell>{r.name}</TableCell>
-                  <TableCell><Chip size="small" variant="outlined" label={r.category || 'Uncategorized'} /></TableCell>
-                  <TableCell>{r.unitName || 'Kg'}</TableCell>
-                  <TableCell>{r.hsnCode || '—'}</TableCell>
-                  <TableCell align="right">₹{Number(r.standardRate || 0).toFixed(2)}</TableCell>
-                  <TableCell>
-                    <Chip size="small" color={r.active ? 'success' : 'default'} label={r.active ? 'Active' : 'Inactive'} />
-                  </TableCell>
-                  <TableCell align="right">
-                    <Button size="small" onClick={() => setEditing(r)}>Edit</Button>
-                    <Button size="small" color={r.active ? 'warning' : 'primary'} onClick={() => handleToggle(r.id)}>
-                      {r.active ? 'Deactivate' : 'Activate'}
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+        <ErpDataGrid
+          {...serverProps}
+          rowData={records}
+          exportFileName="materials"
+          columnDefs={[
+            { headerName: 'Code', field: 'code', cellStyle: { fontWeight: 600 } },
+            { headerName: 'Material Name', field: 'name' },
+            {
+              headerName: 'Category',
+              field: 'category',
+              cellRenderer: (p) => <Chip size="small" variant="outlined" label={p.value || 'Uncategorized'} />
+            },
+            { headerName: 'Unit', valueGetter: (p) => p.data.unitName || 'Kg', maxWidth: 90 },
+            { headerName: 'HSN', valueGetter: (p) => p.data.hsnCode || '—', maxWidth: 100 },
+            { headerName: 'Std Rate (₹)', valueFormatter: (p) => `₹${Number(p.data.standardRate || 0).toFixed(2)}`, maxWidth: 115 },
+            {
+              headerName: 'Status',
+              field: 'active',
+              maxWidth: 110,
+              cellRenderer: (p) => <Chip size="small" color={p.value ? 'success' : 'default'} label={p.value ? 'Active' : 'Inactive'} />
+            },
+            {
+              headerName: 'Actions',
+              sortable: false,
+              filter: false,
+              minWidth: 170,
+              cellRenderer: (p) => (
+                <Stack direction="row" spacing={1}>
+                  <Button size="small" onClick={() => setEditing(p.data)}>Edit</Button>
+                  <Button size="small" color={p.data.active ? 'warning' : 'primary'} onClick={() => handleToggle(p.data.id)}>
+                    {p.data.active ? 'Deactivate' : 'Activate'}
+                  </Button>
+                </Stack>
+              )
+            }
+          ]}
+        />
       );
     }
 
-    // Party Table
     return (
-      <Table size="small">
-        <TableHead>
-          <TableRow>
-            <TableCell><strong>Code</strong></TableCell>
-            <TableCell><strong>Name</strong></TableCell>
-            <TableCell><strong>City / State</strong></TableCell>
-            <TableCell><strong>Phone / GST</strong></TableCell>
-            <TableCell><strong>Terms</strong></TableCell>
-            <TableCell><strong>Status</strong></TableCell>
-            <TableCell align="right"><strong>Actions</strong></TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {records.length === 0 ? (
-            <TableRow><TableCell colSpan={7} align="center">No {tab.toLowerCase()} records found.</TableCell></TableRow>
-          ) : (
-            records.map((r) => (
-              <TableRow key={r.id}>
-                <TableCell><strong>{r.code}</strong></TableCell>
-                <TableCell>{r.name}</TableCell>
-                <TableCell>{r.city ? `${r.city}${r.state ? ', ' + r.state : ''}` : '—'}</TableCell>
-                <TableCell>{r.phone || r.gstNumber || '—'}</TableCell>
-                <TableCell>{r.paymentTerms || '15 days'}</TableCell>
-                <TableCell>
-                  <Chip size="small" color={r.active ? 'success' : 'default'} label={r.active ? 'Active' : 'Inactive'} />
-                </TableCell>
-                <TableCell align="right">
-                  <Button size="small" onClick={() => setEditing(r)}>Edit</Button>
-                  <Button size="small" color={r.active ? 'warning' : 'primary'} onClick={() => handleToggle(r.id)}>
-                    {r.active ? 'Deactivate' : 'Activate'}
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))
-          )}
-        </TableBody>
-      </Table>
+      <ErpDataGrid
+        {...serverProps}
+        rowData={records}
+        exportFileName="parties"
+        columnDefs={[
+          { headerName: 'Code', field: 'code', cellStyle: { fontWeight: 600 }, maxWidth: 110 },
+          { headerName: 'Name', field: 'name', minWidth: 150 },
+          { headerName: 'City / State', valueGetter: (p) => p.data.city ? `${p.data.city}${p.data.state ? ', ' + p.data.state : ''}` : '—' },
+          { headerName: 'Phone / GSTIN', valueGetter: (p) => p.data.gstNumber || p.data.phone || '—' },
+          { headerName: 'Terms', valueGetter: (p) => p.data.paymentTerms || '15 days', maxWidth: 110 },
+          {
+            headerName: 'Status',
+            field: 'active',
+            maxWidth: 110,
+            cellRenderer: (p) => <Chip size="small" color={p.value ? 'success' : 'default'} label={p.value ? 'Active' : 'Inactive'} />
+          },
+          {
+            headerName: 'Actions',
+            sortable: false,
+            filter: false,
+            minWidth: 170,
+            cellRenderer: (p) => (
+              <Stack direction="row" spacing={1}>
+                <Button size="small" onClick={() => setEditing(p.data)}>Edit</Button>
+                <Button size="small" color={p.data.active ? 'warning' : 'primary'} onClick={() => handleToggle(p.data.id)}>
+                  {p.data.active ? 'Deactivate' : 'Activate'}
+                </Button>
+              </Stack>
+            )
+          }
+        ]}
+      />
     );
   };
 
@@ -465,6 +483,9 @@ export const MastersPage = () => {
             onClick={() => {
               setTab(t.key);
               setEditing(null);
+              setPage(0);
+              setSearch('');
+              setActiveFilter('');
             }}
             sx={{
               borderRadius: 2,

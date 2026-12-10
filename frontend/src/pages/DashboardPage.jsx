@@ -14,9 +14,9 @@ export const DashboardPage = () => {
 
   const kpis = [
     { label: 'Total Purchases', value: `₹${fmt(data.totalPurchases)}` },
-    { label: 'Total Sales', value: `₹${fmt(data.totalSales)}` },
-    { label: 'Payable to Suppliers', value: `₹${fmt(data.payable)}` },
-    { label: 'Receivable from Customers', value: `₹${fmt(data.receivable)}` },
+    { label: 'Supplier Pending Pay', value: `₹${fmt(data.pendingPayments)}` },
+    { label: 'Total Sales (Incl. GST)', value: `₹${fmt(data.totalSales)}` },
+    { label: 'Customer Pending Collect', value: `₹${fmt(data.pendingCollections)}` },
     { label: 'Orders Waiting Approval', value: data.pendingOrders },
     { label: 'Receipts Waiting QC', value: data.pendingQc }
   ];

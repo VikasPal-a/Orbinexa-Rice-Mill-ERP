@@ -4,22 +4,27 @@ export const erpApi = {
   login: (data) => axiosClient.post('/auth/login', data),
   getDashboard: () => axiosClient.get('/dashboard'),
 
-  // Masters
+  // Masters (List + Server-Side Paginated Search & Filter)
   getParties: (type) => axiosClient.get(`/masters/parties/${type}`),
+  getPartiesPaged: (type, params) => axiosClient.get(`/masters/parties/${type}/paged`, { params }),
   saveParty: (data) => axiosClient.post('/masters/parties', data),
   toggleParty: (id) => axiosClient.patch(`/masters/parties/${id}/toggle`),
   getMaterials: () => axiosClient.get('/masters/materials'),
+  getMaterialsPaged: (params) => axiosClient.get('/masters/materials/paged', { params }),
   saveMaterial: (data) => axiosClient.post('/masters/materials', data),
   toggleMaterial: (id) => axiosClient.patch(`/masters/materials/${id}/toggle`),
   getUnits: () => axiosClient.get('/masters/units'),
+  getUnitsPaged: (params) => axiosClient.get('/masters/units/paged', { params }),
   saveUnit: (data) => axiosClient.post('/masters/units', data),
   toggleUnit: (id) => axiosClient.patch(`/masters/units/${id}/toggle`),
   getCategories: () => axiosClient.get('/masters/categories'),
+  getCategoriesPaged: (params) => axiosClient.get('/masters/categories/paged', { params }),
   saveCategory: (data) => axiosClient.post('/masters/categories', data),
   toggleCategory: (id) => axiosClient.patch(`/masters/categories/${id}/toggle`),
 
   // Procurement - Requisitions (PR)
   getRequisitions: () => axiosClient.get('/procurement/requisitions'),
+  getRequisitionsPaged: (params) => axiosClient.get('/procurement/requisitions/paged', { params }),
   createRequisition: (data) => axiosClient.post('/procurement/requisitions', data),
   updateRequisition: (id, data) => axiosClient.put(`/procurement/requisitions/${id}`, data),
   deleteRequisition: (id) => axiosClient.delete(`/procurement/requisitions/${id}`),
@@ -29,6 +34,7 @@ export const erpApi = {
 
   // Procurement - Purchase Orders (PO)
   getPurchaseOrders: () => axiosClient.get('/procurement/orders'),
+  getPurchaseOrdersPaged: (params) => axiosClient.get('/procurement/orders/paged', { params }),
   createPurchaseOrder: (data) => axiosClient.post('/procurement/orders', data),
   updatePurchaseOrder: (id, data) => axiosClient.put(`/procurement/orders/${id}`, data),
   deletePurchaseOrder: (id) => axiosClient.delete(`/procurement/orders/${id}`),
@@ -37,52 +43,78 @@ export const erpApi = {
 
   // Procurement - Goods Receipt (GRN)
   getGrns: () => axiosClient.get('/procurement/grn'),
-  receiveGoods: (poId) => axiosClient.post(`/procurement/orders/${poId}/receive`),
+  getGrnsPaged: (params) => axiosClient.get('/procurement/grn/paged', { params }),
+  receiveGoods: (poId, data) => axiosClient.post(`/procurement/orders/${poId}/receive`, data || {}),
   updateGrn: (id, data) => axiosClient.put(`/procurement/grn/${id}`, data),
   deleteGrn: (id) => axiosClient.delete(`/procurement/grn/${id}`),
   performQc: (grnId, accepted) => axiosClient.post(`/procurement/grn/${grnId}/qc?accepted=${accepted}`),
 
   // Procurement - Invoices & Returns
-  getPurchaseInvoices: () => axiosClient.get('/procurement/invoices'),
+  getPurchaseInvoices: (params) => axiosClient.get('/procurement/invoices', { params }),
+  getPurchaseInvoicesPaged: (params) => axiosClient.get('/procurement/invoices/paged', { params }),
+  getCancelledPurchaseInvoices: () => axiosClient.get('/procurement/invoices/cancelled'),
   createPurchaseInvoice: (grnId) => axiosClient.post(`/procurement/grn/${grnId}/invoice`),
+  approvePurchaseInvoice: (id) => axiosClient.post(`/procurement/invoices/${id}/approve`),
   cancelPurchaseInvoice: (id) => axiosClient.post(`/procurement/invoices/${id}/cancel`),
-  getPurchaseReturns: () => axiosClient.get('/procurement/returns'),
+  getPurchaseReturns: (params) => axiosClient.get('/procurement/returns', { params }),
+  getPurchaseReturnsPaged: (params) => axiosClient.get('/procurement/returns/paged', { params }),
   createPurchaseReturn: (data) => axiosClient.post('/procurement/returns', data),
+  updatePurchaseReturn: (id, data) => axiosClient.put(`/procurement/returns/${id}`, data),
 
   // Sales (O2C)
-  getSalesOrders: () => axiosClient.get('/sales/orders'),
+  getSalesOrders: (params) => axiosClient.get('/sales/orders', { params }),
+  getSalesOrdersPaged: (params) => axiosClient.get('/sales/orders/paged', { params }),
   createSalesOrder: (data) => axiosClient.post('/sales/orders', data),
+  updateSalesOrder: (id, data) => axiosClient.put(`/sales/orders/${id}`, data),
+  deleteSalesOrder: (id) => axiosClient.delete(`/sales/orders/${id}`),
   approveSalesOrder: (id) => axiosClient.post(`/sales/orders/${id}/approve`),
   cancelSalesOrder: (id) => axiosClient.post(`/sales/orders/${id}/cancel`),
-  getChallans: () => axiosClient.get('/sales/challans'),
-  deliverSalesOrder: (soId) => axiosClient.post(`/sales/orders/${soId}/deliver`),
-  getSalesInvoices: () => axiosClient.get('/sales/invoices'),
-  createSalesInvoice: (dcId) => axiosClient.post(`/sales/challans/${dcId}/invoice`),
+  getChallans: (params) => axiosClient.get('/sales/challans', { params }),
+  getChallansPaged: (params) => axiosClient.get('/sales/challans/paged', { params }),
+  deliverSalesOrder: (soId, data) => axiosClient.post(`/sales/orders/${soId}/deliver`, data || {}),
+  getSalesInvoices: (params) => axiosClient.get('/sales/invoices', { params }),
+  getSalesInvoicesPaged: (params) => axiosClient.get('/sales/invoices/paged', { params }),
+  createSalesInvoice: (dcId, data) => axiosClient.post(`/sales/challans/${dcId}/invoice`, data || {}),
   cancelSalesInvoice: (id) => axiosClient.post(`/sales/invoices/${id}/cancel`),
+  getSalesReturns: () => axiosClient.get('/sales/returns'),
+  getSalesReturnsPaged: (params) => axiosClient.get('/sales/returns/paged', { params }),
+  createSalesReturn: (data) => axiosClient.post('/sales/returns', data),
+  updateSalesReturn: (id, data) => axiosClient.put(`/sales/returns/${id}`, data),
 
   // Inventory & Production
   getStock: () => axiosClient.get('/inventory/stock'),
   getStockLedger: () => axiosClient.get('/inventory/ledger'),
+  getStockLedgerPaged: (params) => axiosClient.get('/inventory/ledger/paged', { params }),
   adjustStock: (data) => axiosClient.post('/inventory/adjust', data),
   getProductionOrders: () => axiosClient.get('/inventory/production'),
+  getProductionOrdersPaged: (params) => axiosClient.get('/inventory/production/paged', { params }),
   createProductionOrder: (data) => axiosClient.post('/inventory/production', data),
   cancelProductionOrder: (id) => axiosClient.post(`/inventory/production/${id}/cancel`),
 
-  // Accounting
+  // Accounting & Centralized Financial Settlement
+  getPayables: () => axiosClient.get('/accounting/payables'),
+  getPayablesPaged: (params) => axiosClient.get('/accounting/payables/paged', { params }),
+  getPayableSummary: () => axiosClient.get('/accounting/payables/summary'),
+  paySupplierInvoice: (id, data) => axiosClient.post(`/accounting/payables/${id}/pay`, data),
+  getReceivables: () => axiosClient.get('/accounting/receivables'),
+  getReceivablesPaged: (params) => axiosClient.get('/accounting/receivables/paged', { params }),
+  getReceivableSummary: () => axiosClient.get('/accounting/receivables/summary'),
+  collectCustomerInvoice: (id, data) => axiosClient.post(`/accounting/receivables/${id}/collect`, data),
   getVouchers: () => axiosClient.get('/accounting/vouchers'),
+  getVouchersPaged: (params) => axiosClient.get('/accounting/vouchers/paged', { params }),
   createVoucher: (data) => axiosClient.post('/accounting/vouchers', data),
   cancelVoucher: (id) => axiosClient.post(`/accounting/vouchers/${id}/cancel`),
   getJournals: () => axiosClient.get('/accounting/journals'),
+  getJournalsPaged: (params) => axiosClient.get('/accounting/journals/paged', { params }),
   getFinancialSummary: () => axiosClient.get('/accounting/summary'),
 
-  // Reports
+  // Reports & Admin
   getReports: () => axiosClient.get('/reports'),
   runReport: (data) => axiosClient.post('/reports/run', data),
-
-  // Admin
   getUsers: () => axiosClient.get('/admin/users'),
   createUser: (data) => axiosClient.post('/admin/users', data),
   toggleUser: (id) => axiosClient.patch(`/admin/users/${id}/toggle`),
   getRoles: () => axiosClient.get('/admin/roles'),
-  getAuditLogs: () => axiosClient.get('/admin/audit')
+  getAuditLogs: () => axiosClient.get('/admin/audit'),
+  getAuditLogsPaged: (params) => axiosClient.get('/admin/audit/paged', { params })
 };

@@ -11,7 +11,9 @@ public interface AccountingService {
     void cancelVoucher(Long voucherId);
     void createManualJournal(ManualJournalRequest request);
     List<Voucher> getAllVouchers();
+    PagedResponse<Voucher> getVouchersPaged(int page, int size, String search, Voucher.VoucherType voucherType, Voucher.Status status);
     List<JournalEntry> getAllJournals();
+    PagedResponse<JournalEntry> getJournalsPaged(int page, int size, String search, JournalEntry.Status status);
     List<ChartOfAccount> getChartOfAccounts();
     Map<String, Object> getFinancialSummary();
     record JournalLineSpec(Integer accountCode, BigDecimal debit, BigDecimal credit, String partyType, Long partyId) {}

@@ -26,15 +26,21 @@ public interface ProcurementService {
 
     // Goods Receipt Note (GRN)
     List<GoodsReceipt> getAllGoodsReceipts();
+    GoodsReceipt receiveGoods(Long poId, ReceiveGoodsRequest req);
     GoodsReceipt receiveGoods(Long poId);
     GoodsReceipt updateGoodsReceipt(Long id, GrnUpdateRequest req);
     void deleteGoodsReceipt(Long id);
     void performQualityCheck(Long grnId, boolean accepted);
 
-    // Invoices & Returns
+    // Invoices
     List<PurchaseInvoice> getAllPurchaseInvoices();
     PurchaseInvoice createPurchaseInvoice(Long grnId);
+    PurchaseInvoice approvePurchaseInvoice(Long invoiceId);
+    PurchaseInvoice recordInvoicePayment(Long invoiceId, InvoicePaymentRequest req);
     void cancelPurchaseInvoice(Long invoiceId);
-    PurchaseReturn createPurchaseReturn(ReturnRequest req);
+
+    // Returns
     List<PurchaseReturn> getAllPurchaseReturns();
+    PurchaseReturn createPurchaseReturn(ReturnRequest req);
+    PurchaseReturn updatePurchaseReturn(Long returnId, ReturnRequest req);
 }
